@@ -234,3 +234,139 @@ func TestUnboundAltKeyDoesNotInsertText(t *testing.T) {
 		t.Fatalf("expected unbound Alt+x not to modify buffer, got line=%q modified=%v", got.Lines[0], got.Modified)
 	}
 }
+
+func TestDeleteDeletesForwardWhileBackspaceDeletesBackward(t *testing.T) {
+	t.Run("mid-line forward delete with UTF-8 and undo/redo", func(t *testing.T) {
+		m := InitialModel("test.txt", []string{"olá mundo"}, config.DefaultConfig())
+		m.Width = 80
+		m.Height = 20
+		m.CursorRow = 0
+		m.CursorCol = 2 // on 'á'
+
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		got := updated.(Model)
+		if got.Lines[0] != "ol mundo" {
+			t.Fatalf("line after Delete = %q, want %q", got.Lines[0], "ol mundo")
+		}
+		if got.CursorRow != 0 || got.CursorCol != 2 {
+			t.Fatalf("cursor after Delete = (%d, %d), want (0, 2)", got.CursorRow, got.CursorCol)
+		}
+		if !got.Modified {
+			t.Fatal("expected Modified=true after Delete")
+		}
+
+		// Undo restores the deleted rune
+		updated, _ = got.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+		got = updated.(Model)
+		if got.Lines[0] != "olá mundo" {
+			t.Fatalf("line after Undo = %q, want %q", got.Lines[0], "olá mundo")
+		}
+
+		// Redo removes it again
+		updated, _ = got.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+		got = updated.(Model)
+		if got.Lines[0] != "ol mundo" {
+			t.Fatalf("line after Redo = %q, want %q", got.Lines[0], "ol mundo")
+		}
+		if got.CursorRow != 0 || got.CursorCol != 2 {
+			t.Fatalf("cursor after Redo = (%d, %d), want (0, 2)", got.CursorRow, got.CursorCol)
+		}
+	})
+
+	t.Run("forward delete at end of line merges next line and undoes cleanly", func(t *testing.T) {
+		m := InitialModel("test.txt", []string{"alpha", "beta", "gamma"}, config.DefaultConfig())
+		m.Width = 80
+		m.Height = 20
+		m.CursorRow = 0
+		m.CursorCol = 5 // EOL of "alpha"
+
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		got := updated.(Model)
+		want := []string{"alphabeta", "gamma"}
+		if !reflect.DeepEqual(got.Lines, want) {
+			t.Fatalf("lines after EOL Delete = %#v, want %#v", got.Lines, want)
+		}
+		if got.CursorRow != 0 || got.CursorCol != 5 {
+			t.Fatalf("cursor after EOL Delete = (%d, %d), want (0, 5)", got.CursorRow, got.CursorCol)
+		}
+
+		// Undo splits the merged lines back
+		updated, _ = got.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+		got = updated.(Model)
+		wantOriginal := []string{"alpha", "beta", "gamma"}
+		if !reflect.DeepEqual(got.Lines, wantOriginal) {
+			t.Fatalf("lines after Undo = %#v, want %#v", got.Lines, wantOriginal)
+		}
+
+		// Redo re-merges
+		updated, _ = got.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+		got = updated.(Model)
+		if !reflect.DeepEqual(got.Lines, want) {
+			t.Fatalf("lines after Redo = %#v, want %#v", got.Lines, want)
+		}
+	})
+
+	t.Run("forward delete at EOF is a no-op", func(t *testing.T) {
+		m := InitialModel("test.txt", []string{"alpha", "beta"}, config.DefaultConfig())
+		m.Width = 80
+		m.Height = 20
+		m.CursorRow = 1
+		m.CursorCol = 4
+
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		got := updated.(Model)
+		if !reflect.DeepEqual(got.Lines, []string{"alpha", "beta"}) {
+			t.Fatalf("lines after EOF Delete = %#v, want unchanged", got.Lines)
+		}
+		if got.Modified {
+			t.Fatal("expected Modified=false after EOF Delete no-op")
+		}
+		if got.CursorRow != 1 || got.CursorCol != 4 {
+			t.Fatalf("cursor after EOF Delete = (%d, %d), want (1, 4)", got.CursorRow, got.CursorCol)
+		}
+	})
+
+	t.Run("forward delete with selection deletes selected range", func(t *testing.T) {
+		m := InitialModel("test.txt", []string{"abcdef"}, config.DefaultConfig())
+		m.Width = 80
+		m.Height = 20
+		// Backwards selection from col 4 to col 1 ("bcd")
+		m.selecting = true
+		m.startRow = 0
+		m.startCol = 4
+		m.CursorRow = 0
+		m.CursorCol = 1
+
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		got := updated.(Model)
+		if got.Lines[0] != "aef" {
+			t.Fatalf("line after selection Delete = %q, want %q", got.Lines[0], "aef")
+		}
+		if got.selecting || got.CursorRow != 0 || got.CursorCol != 1 {
+			t.Fatalf("state after selection Delete = selecting:%v (%d,%d), want false (0,1)", got.selecting, got.CursorRow, got.CursorCol)
+		}
+
+		updated, _ = got.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+		got = updated.(Model)
+		if got.Lines[0] != "abcdef" {
+			t.Fatalf("line after Undo of backwards selection Delete = %q, want %q", got.Lines[0], "abcdef")
+		}
+	})
+
+	t.Run("backspace still deletes backward", func(t *testing.T) {
+		m := InitialModel("test.txt", []string{"abcd"}, config.DefaultConfig())
+		m.Width = 80
+		m.Height = 20
+		m.CursorRow = 0
+		m.CursorCol = 2
+
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		got := updated.(Model)
+		if got.Lines[0] != "acd" {
+			t.Fatalf("line after Backspace = %q, want %q", got.Lines[0], "acd")
+		}
+		if got.CursorRow != 0 || got.CursorCol != 1 {
+			t.Fatalf("cursor after Backspace = (%d, %d), want (0, 1)", got.CursorRow, got.CursorCol)
+		}
+	})
+}

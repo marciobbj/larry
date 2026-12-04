@@ -23,6 +23,7 @@ type KeyMap struct {
 	CursorDown         key.Binding
 	CursorLeft         key.Binding
 	CursorRight        key.Binding
+	Backspace          key.Binding
 	Delete             key.Binding
 	Undo               key.Binding
 	Redo               key.Binding
@@ -111,7 +112,8 @@ func NewKeyMap(leader string) KeyMap {
 		CursorDown:         key.NewBinding(key.WithKeys("down")),
 		CursorLeft:         key.NewBinding(key.WithKeys("left")),
 		CursorRight:        key.NewBinding(key.WithKeys("right")),
-		Delete:             key.NewBinding(key.WithKeys("backspace", "delete")),
+		Backspace:          key.NewBinding(key.WithKeys("backspace")),
+		Delete:             key.NewBinding(key.WithKeys("delete")),
 		Undo:               key.NewBinding(key.WithKeys(leader + "+z")),
 		Redo:               key.NewBinding(key.WithKeys(leader + "+r")),
 		GoToLine:           key.NewBinding(key.WithKeys(leader + "+g")),

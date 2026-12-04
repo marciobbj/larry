@@ -214,3 +214,56 @@ func TestMultiCursorStaysFastOnLargeFile(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiCursorForwardDeleteAndUndo(t *testing.T) {
+	lines := []string{
+		"alpha",
+		"beta",
+		"gamma",
+	}
+	m := InitialModel("multi.txt", append([]string(nil), lines...), config.DefaultConfig())
+	m.Width = 80
+	m.Height = 20
+	m.CursorRow = 0
+	m.CursorCol = 1 // 'l' in "alpha"
+
+	// Add cursors on lines 1 and 2 at col 1 ('e' in "beta", 'a' in "gamma")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown, Alt: true})
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown, Alt: true})
+	m = updated.(Model)
+	if len(m.allCursors()) != 3 {
+		t.Fatalf("expected 3 cursors, got %d", len(m.allCursors()))
+	}
+
+	// Press Delete: deletes forward at col 1 on all 3 lines
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+	m = updated.(Model)
+	wantAfterDelete := []string{
+		"apha",
+		"bta",
+		"gmma",
+	}
+	if !reflect.DeepEqual(m.Lines, wantAfterDelete) {
+		t.Fatalf("lines after multi-cursor Delete = %#v, want %#v", m.Lines, wantAfterDelete)
+	}
+	for _, c := range m.allCursors() {
+		if c.Col != 1 {
+			t.Fatalf("expected cursor col to stay at 1 after Delete, got %+v", c)
+		}
+	}
+
+	// Undo restores all 3 lines atomically
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	m = updated.(Model)
+	if !reflect.DeepEqual(m.Lines, lines) {
+		t.Fatalf("lines after Undo = %#v, want %#v", m.Lines, lines)
+	}
+
+	// Redo re-applies all 3 forward deletes atomically
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+	m = updated.(Model)
+	if !reflect.DeepEqual(m.Lines, wantAfterDelete) {
+		t.Fatalf("lines after Redo = %#v, want %#v", m.Lines, wantAfterDelete)
+	}
+}

@@ -671,6 +671,37 @@ func (m Model) multiBackspace() Model {
 	})
 }
 
+func (m Model) multiDelete() Model {
+	return m.runMultiEdit(func(lines *[]string, sorted []indexedCursor) []RangeEdit {
+		edits := make([]RangeEdit, 0, len(sorted))
+		for i := len(sorted) - 1; i >= 0; i-- {
+			c := sorted[i].c
+			var sr, sc, er, ec int
+			if c.Selecting {
+				sr, sc, er, ec = c.normalizedBounds()
+			} else if lineLen := lineRuneLen(*lines, c.Row); c.Col < lineLen {
+				sr, sc, er, ec = c.Row, c.Col, c.Row, c.Col+1
+			} else if c.Row < len(*lines)-1 {
+				sr, sc, er, ec = c.Row, lineLen, c.Row+1, 0
+			} else {
+				continue
+			}
+			oldText := extractRangeText(*lines, sr, sc, er, ec)
+			newRow, newCol := applyRangeReplace(lines, sr, sc, er, ec, "")
+			edits = append(edits, RangeEdit{
+				StartRow: sr, StartCol: sc, EndRow: er, EndCol: ec,
+				NewRow: newRow, NewCol: newCol,
+				OldText: oldText, NewText: "",
+			})
+			sorted[i].c = CursorSelection{Row: newRow, Col: newCol}
+			for j := i + 1; j < len(sorted); j++ {
+				shiftCursorAfterEdit(&sorted[j].c, sr, sc, er, ec, newRow, newCol)
+			}
+		}
+		return edits
+	})
+}
+
 func (m Model) multiMove(step func(lines []string, row, col int) (int, int), extendSelection bool) Model {
 	cursors := m.allCursors()
 	for i := range cursors {

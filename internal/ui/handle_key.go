@@ -524,18 +524,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 			m.CursorCol += len(runes)
 		}
 
-	case msg.Type == tea.KeyBackspace || msg.Type == tea.KeyDelete || key.Matches(msg, m.KeyMap.Delete):
+	case msg.Type == tea.KeyBackspace || key.Matches(msg, m.KeyMap.Backspace):
 		if m.hasMultiCursor() {
 			m = m.multiBackspace()
 			return m, nil
 		}
 		if m.selecting {
 			text := m.getSelectedText()
-			m.pushUndo(EditOp{Type: OpDelete, Row: m.startRow, Col: m.startCol, Text: text})
+			sr, sc := m.startRow, m.startCol
+			if sr > m.CursorRow || (sr == m.CursorRow && sc > m.CursorCol) {
+				sr, sc = m.CursorRow, m.CursorCol
+			}
+			m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
 			m = m.deleteSelectedText()
 		} else {
-			m.markModified()
 			if m.CursorCol > 0 {
+				m.markModified()
 				line := []rune(m.Lines[m.CursorRow])
 				deletedChar := string(line[m.CursorCol-1])
 				m.pushUndo(EditOp{Type: OpDelete, Row: m.CursorRow, Col: m.CursorCol - 1, Text: deletedChar})
@@ -544,6 +548,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 				m.Lines[m.CursorRow] = string(newLine)
 				m.CursorCol--
 			} else if m.CursorRow > 0 {
+				m.markModified()
 				prevLine := m.Lines[m.CursorRow-1]
 				currLine := m.Lines[m.CursorRow]
 				m.pushUndo(EditOp{Type: OpDelete, Row: m.CursorRow - 1, Col: len([]rune(prevLine)), Text: "\n"})
@@ -553,6 +558,41 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 				m.Lines = append(m.Lines[:m.CursorRow], m.Lines[m.CursorRow+1:]...)
 				m.CursorRow--
 				m.CursorCol = newCol
+			}
+		}
+
+	case msg.Type == tea.KeyDelete || key.Matches(msg, m.KeyMap.Delete):
+		if m.hasMultiCursor() {
+			m = m.multiDelete()
+			return m, nil
+		}
+		if m.selecting {
+			text := m.getSelectedText()
+			sr, sc := m.startRow, m.startCol
+			if sr > m.CursorRow || (sr == m.CursorRow && sc > m.CursorCol) {
+				sr, sc = m.CursorRow, m.CursorCol
+			}
+			m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
+			m = m.deleteSelectedText()
+		} else if m.CursorRow >= 0 && m.CursorRow < len(m.Lines) {
+			line := []rune(m.Lines[m.CursorRow])
+			if m.CursorCol < len(line) {
+				m.markModified()
+				deletedChar := string(line[m.CursorCol])
+				m.pushUndo(EditOp{Type: OpDelete, Row: m.CursorRow, Col: m.CursorCol, Text: deletedChar})
+
+				newLine := append(line[:m.CursorCol], line[m.CursorCol+1:]...)
+				m.Lines[m.CursorRow] = string(newLine)
+			} else if m.CursorRow < len(m.Lines)-1 {
+				m.markModified()
+				currLine := m.Lines[m.CursorRow]
+				nextLine := m.Lines[m.CursorRow+1]
+				joinCol := len(line)
+				m.pushUndo(EditOp{Type: OpDelete, Row: m.CursorRow, Col: joinCol, Text: "\n"})
+
+				m.Lines[m.CursorRow] = currLine + nextLine
+				m.Lines = append(m.Lines[:m.CursorRow+1], m.Lines[m.CursorRow+2:]...)
+				m.CursorCol = joinCol
 			}
 		}
 
