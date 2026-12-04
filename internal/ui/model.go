@@ -865,24 +865,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					res := m.finder.results[m.finder.cursor]
 					var path string
 					var targetRow int
-					if res.Mode == search.ModeFiles {
-						path = res.File.Path
-						targetRow = 0
-					} else {
+					isGrep := res.Mode == search.ModeGrep && res.Grep != nil
+					if isGrep {
 						path = res.Grep.Path
 						targetRow = res.Grep.Line - 1
+					} else if res.File != nil {
+						path = res.File.Path
+						targetRow = 0
 					}
+					grepQuery := m.finder.textInput.Value()
+
+					m.finder.Cancel()
+					m.finding = false
 
 					var err error
 					m, err = m.openFile(path)
 					if err == nil {
+						if len(m.Lines) > 0 {
+							targetRow = clampInt(targetRow, 0, len(m.Lines)-1)
+						} else {
+							targetRow = 0
+						}
 						m.CursorRow = targetRow
 						m.CursorCol = 0
-						m = m.updateViewport()
+						if isGrep && grepQuery != "" && targetRow < len(m.Lines) {
+							m.CursorCol = findGrepMatchRuneCol(m.Lines[targetRow], grepQuery)
+						}
+						m.selecting = false
+						m.clearExtraCursors()
+						m = m.centerViewport()
 						m.fileTree.Focused = false
 					}
-					m.finder.Cancel()
-					m.finding = false
 					return m, nil
 				}
 			}
@@ -939,7 +952,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					m.CursorRow = targetLine
 					m.CursorCol = 0
-					m = m.updateViewport()
+					m = m.centerViewport()
 				}
 				m.goToLine = false
 				return m, nil
@@ -983,7 +996,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						result := m.replaceResults[m.currReplaceIndex]
 						m.CursorRow = result.Line
 						m.CursorCol = result.Col
-						m = m.updateViewport()
+						m = m.centerViewport()
 					} else {
 						m.statusMsg = "No matches found"
 						m.replacing = false
@@ -1012,7 +1025,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 							result := m.replaceResults[m.currReplaceIndex]
 							m.CursorRow = result.Line
 							m.CursorCol = result.Col
-							m = m.updateViewport()
+							m = m.centerViewport()
 						} else {
 							m.statusMsg = "Done replacing"
 							m.replacing = false
@@ -1058,18 +1071,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					result := m.searchResults[m.currentResultIndex]
 					m.CursorRow = result.Line
 					m.CursorCol = result.Col
-
-					// Center the result in the viewport
-					viewportHeight := m.editorViewportHeight()
-					if m.Config.WordWrap {
-						m.yOffset = m.cursorVisualAbsPos(m.editorTextWidth()) - (viewportHeight / 2)
-					} else {
-						m.yOffset = m.CursorRow - (viewportHeight / 2)
-					}
-					if m.yOffset < 0 {
-						m.yOffset = 0
-					}
-					m = m.updateViewport()
+					m = m.centerViewport()
 				}
 				return m, nil
 			}

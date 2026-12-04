@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -313,6 +315,70 @@ func TestGlobalFinderMatchesRelativePathsAndRanksBestFirst(t *testing.T) {
 	}
 	if !strings.Contains(plain, "internal/search/search.go") {
 		t.Fatalf("expected relative path in rendered finder output:\n%s", plain)
+	}
+}
+
+func TestGlobalFinderGrepSelectCentersViewport(t *testing.T) {
+	tmpDir := t.TempDir()
+	filePath := filepath.Join(tmpDir, "plugin_test.go")
+
+	lines := make([]string, 400)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %d filler content", i+1)
+	}
+	lines[337] = "\tmgr := NewManager(config.DefaultConfig(), \"\")"
+	if err := os.WriteFile(filePath, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		t.Fatalf("write temp file: %v", err)
+	}
+
+	for _, wrap := range []bool{false, true} {
+		name := "nowrap"
+		if wrap {
+			name = "wordwrap"
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.WordWrap = wrap
+			m := InitialModel("main.go", []string{"package main"}, cfg)
+			m.Width = 100
+			m.Height = 30
+			m.showWelcome = false
+
+			m, _ = m.openGlobalFinder()
+			m.finder.mode = FinderModeGrep
+			m.finder.textInput.SetValue("NewManager")
+			m.finder.loading = false
+			m.finder.results = []search.FinderResult{
+				{
+					Mode: search.ModeGrep,
+					Grep: &search.GrepResult{
+						Path:    filePath,
+						Line:    338, // 1-indexed -> row 337
+						Content: lines[337],
+					},
+				},
+			}
+			m.finder.cursor = 0
+
+			updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			got := updated.(Model)
+
+			if got.finding {
+				t.Fatal("expected finder modal to close on Enter")
+			}
+			if got.CursorRow != 337 {
+				t.Fatalf("CursorRow = %d, want 337", got.CursorRow)
+			}
+			if got.CursorCol != 8 {
+				t.Fatalf("CursorCol = %d, want 8 (start of NewManager)", got.CursorCol)
+			}
+
+			vpH := got.editorViewportHeight()
+			wantYOffset := 337 - (vpH / 2)
+			if got.yOffset != wantYOffset {
+				t.Fatalf("yOffset = %d, want centered %d (viewportHeight=%d)", got.yOffset, wantYOffset, vpH)
+			}
+		})
 	}
 }
 

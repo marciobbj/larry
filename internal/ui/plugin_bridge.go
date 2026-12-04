@@ -251,7 +251,7 @@ func (a *modelEditorAPI) OpenFile(path string, row, col int) error {
 	if row >= 0 && len(updated.Lines) > 0 {
 		updated.CursorRow = clampInt(row, 0, len(updated.Lines)-1)
 		updated.CursorCol = clampInt(col, 0, lineRuneLen(updated.Lines, updated.CursorRow))
-		updated = updated.updateViewport()
+		updated = updated.centerViewport()
 	}
 	updated.fileTree.Focused = false
 	*a.m = updated

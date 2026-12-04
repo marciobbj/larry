@@ -5,7 +5,9 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
 )
@@ -370,4 +372,47 @@ func (m Model) updateViewport() Model {
 	}
 
 	return m
+}
+
+// centerViewport positions yOffset so the current cursor line sits vertically
+// centered in the editor viewport (supporting both normal and word-wrap modes),
+// then runs updateViewport to clamp vertical/horizontal bounds.
+func (m Model) centerViewport() Model {
+	if len(m.Lines) == 0 {
+		m.yOffset = 0
+		m.xOffset = 0
+		return m
+	}
+
+	viewportHeight := m.editorViewportHeight()
+	if m.Config.WordWrap {
+		m.yOffset = m.cursorVisualAbsPos(m.editorTextWidth()) - (viewportHeight / 2)
+	} else {
+		row := clampInt(m.CursorRow, 0, len(m.Lines)-1)
+		m.yOffset = row - (viewportHeight / 2)
+	}
+	if m.yOffset < 0 {
+		m.yOffset = 0
+	}
+	return m.updateViewport()
+}
+
+// findGrepMatchRuneCol returns the 0-based rune column of query inside line
+// using smart-case semantics (exact match if query has uppercase, otherwise
+// case-insensitive), falling back to 0 when not found.
+func findGrepMatchRuneCol(line, query string) int {
+	if line == "" || query == "" {
+		return 0
+	}
+	if idx := strings.Index(line, query); idx >= 0 {
+		return utf8.RuneCountInString(line[:idx])
+	}
+	if strings.ToLower(query) == query {
+		lowerLine := strings.ToLower(line)
+		if idx := strings.Index(lowerLine, query); idx >= 0 {
+			col := utf8.RuneCountInString(lowerLine[:idx])
+			return clampInt(col, 0, utf8.RuneCountInString(line))
+		}
+	}
+	return 0
 }
