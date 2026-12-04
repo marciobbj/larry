@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"larry/internal/search"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -37,8 +38,9 @@ type FinderModel struct {
 	matcher        *search.FuzzyMatcher
 	grep           *search.LiveGrep
 	scanner        *search.DirectoryScanner
-	allFiles       []string
-	allFilesLoaded bool
+	allFiles        []string
+	allDisplayFiles []string
+	allFilesLoaded  bool
 	loading        bool
 	root           string
 	rootLabel      string
@@ -170,6 +172,7 @@ func (m FinderModel) Update(msg tea.Msg) (FinderModel, tea.Cmd) {
 		// queries filter in-memory with zero disk I/O.
 		if msg.files != nil {
 			m.allFiles = msg.files
+			m.allDisplayFiles = buildFinderDisplayPaths(m.root, msg.files)
 			m.allFilesLoaded = true
 		}
 		if msg.seq != m.searchSeq {
@@ -200,23 +203,131 @@ func (m FinderModel) Update(msg tea.Msg) (FinderModel, tea.Cmd) {
 
 func (m *FinderModel) filterFilesSync() {
 	query := m.textInput.Value()
-	results := make([]search.FinderResult, 0, minInt(len(m.allFiles), finderMaxResults))
-	for _, f := range m.allFiles {
-		if matched, _ := m.matcher.Match(query, f); matched {
-			results = append(results, search.FinderResult{
-				File: &search.FileResult{Path: f},
-				Mode: search.ModeFiles,
-			})
-			if len(results) >= finderMaxResults {
-				break
-			}
-		}
+	if len(m.allDisplayFiles) != len(m.allFiles) {
+		m.allDisplayFiles = buildFinderDisplayPaths(m.root, m.allFiles)
 	}
-	m.results = results
+	m.results = rankFinderFiles(m.matcher, m.allFiles, m.allDisplayFiles, query, finderMaxResults)
 	m.loading = false
 	if m.cursor >= len(m.results) {
 		m.cursor = 0
 	}
+}
+
+func finderDisplayPath(root, path string) string {
+	return finderDisplayPathWithAbsRoot(root, "", path)
+}
+
+func finderDisplayPathWithAbsRoot(root, absRoot, path string) string {
+	if path == "" {
+		return ""
+	}
+	cleanPath := filepath.Clean(path)
+	cleanRoot := ""
+	if root != "" {
+		cleanRoot = filepath.Clean(root)
+	}
+
+	if cleanRoot != "" && cleanRoot != "." {
+		rootAbs := filepath.IsAbs(cleanRoot)
+		pathAbs := filepath.IsAbs(cleanPath)
+		if rootAbs == pathAbs {
+			if rel, err := filepath.Rel(cleanRoot, cleanPath); err == nil && isSafeRelPath(rel) {
+				return filepath.ToSlash(rel)
+			}
+		} else if pathAbs && !rootAbs {
+			if absRoot == "" {
+				absRoot, _ = filepath.Abs(cleanRoot)
+			}
+			if absRoot != "" {
+				if rel, err := filepath.Rel(absRoot, cleanPath); err == nil && isSafeRelPath(rel) {
+					return filepath.ToSlash(rel)
+				}
+			}
+		}
+	} else if filepath.IsAbs(cleanPath) {
+		if absRoot == "" {
+			absRoot, _ = filepath.Abs(".")
+		}
+		if absRoot != "" {
+			if rel, err := filepath.Rel(absRoot, cleanPath); err == nil && isSafeRelPath(rel) {
+				return filepath.ToSlash(rel)
+			}
+		}
+	}
+
+	s := filepath.ToSlash(cleanPath)
+	return strings.TrimPrefix(s, "./")
+}
+
+func isSafeRelPath(rel string) bool {
+	return rel != "" && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
+func buildFinderDisplayPaths(root string, files []string) []string {
+	absRoot := ""
+	if root == "" || root == "." {
+		absRoot, _ = filepath.Abs(".")
+	} else if !filepath.IsAbs(root) {
+		absRoot, _ = filepath.Abs(root)
+	}
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = finderDisplayPathWithAbsRoot(root, absRoot, f)
+	}
+	return out
+}
+
+func rankFinderFiles(matcher *search.FuzzyMatcher, files, displayFiles []string, query string, maxResults int) []search.FinderResult {
+	if len(files) == 0 {
+		return nil
+	}
+	if maxResults <= 0 {
+		maxResults = finderMaxResults
+	}
+	if query == "" {
+		n := minInt(len(files), maxResults)
+		results := make([]search.FinderResult, n)
+		for i := 0; i < n; i++ {
+			results[i] = search.FinderResult{
+				File: &search.FileResult{Path: files[i], DisplayPath: displayFiles[i]},
+				Mode: search.ModeFiles,
+			}
+		}
+		return results
+	}
+
+	type scoredFile struct {
+		idx   int
+		score int
+	}
+	matches := make([]scoredFile, 0, minInt(len(files), maxResults))
+	for i, disp := range displayFiles {
+		if matched, score := matcher.Match(query, disp); matched {
+			matches = append(matches, scoredFile{idx: i, score: score})
+		}
+	}
+
+	sort.Slice(matches, func(a, b int) bool {
+		if matches[a].score != matches[b].score {
+			return matches[a].score > matches[b].score
+		}
+		da, db := displayFiles[matches[a].idx], displayFiles[matches[b].idx]
+		if len(da) != len(db) {
+			return len(da) < len(db)
+		}
+		return da < db
+	})
+
+	n := minInt(len(matches), maxResults)
+	results := make([]search.FinderResult, n)
+	for i := 0; i < n; i++ {
+		idx := matches[i].idx
+		results[i] = search.FinderResult{
+			File: &search.FileResult{Path: files[idx], DisplayPath: displayFiles[idx]},
+			Mode: search.ModeFiles,
+		}
+	}
+	return results
 }
 
 func (m *FinderModel) performSearch() tea.Cmd {
@@ -268,21 +379,11 @@ func (m *FinderModel) runSearch(debounceGrep bool) tea.Cmd {
 		if err != nil && len(files) == 0 {
 			files = []string{}
 		}
-		results := make([]search.FinderResult, 0, minInt(len(files), finderMaxResults))
-		for _, f := range files {
-			if ctx.Err() != nil {
-				return searchMsg{seq: seq, files: files}
-			}
-			if matched, _ := matcher.Match(query, f); matched {
-				results = append(results, search.FinderResult{
-					File: &search.FileResult{Path: f},
-					Mode: search.ModeFiles,
-				})
-				if len(results) >= finderMaxResults {
-					break
-				}
-			}
+		if ctx.Err() != nil {
+			return searchMsg{seq: seq, files: files}
 		}
+		displayFiles := buildFinderDisplayPaths(root, files)
+		results := rankFinderFiles(matcher, files, displayFiles, query, finderMaxResults)
 		return searchMsg{seq: seq, files: files, results: results}
 	}
 }
@@ -525,9 +626,14 @@ func (m FinderModel) Render(innerWidth, innerHeight int) string {
 			res := m.results[i]
 			selected := i == m.cursor
 			if res.Mode == search.ModeFiles && res.File != nil {
-				rows = append(rows, renderFinderFileRow(res.File.Path, query, selected, innerWidth, st))
+				disp := res.File.DisplayPath
+				if disp == "" {
+					disp = finderDisplayPath(m.root, res.File.Path)
+				}
+				rows = append(rows, renderFinderFileRow(disp, query, selected, innerWidth, m.matcher, st))
 			} else if res.Grep != nil {
-				rows = append(rows, renderFinderGrepRow(res.Grep, query, selected, innerWidth, st))
+				disp := finderDisplayPath(m.root, res.Grep.Path)
+				rows = append(rows, renderFinderGrepRow(disp, res.Grep, query, selected, innerWidth, st))
 			} else {
 				rows = append(rows, blankRow)
 			}
@@ -568,8 +674,8 @@ func (m FinderModel) Render(innerWidth, innerHeight int) string {
 	return strings.Join(rows, "\n")
 }
 
-func renderFinderFileRow(path, query string, selected bool, width int, st finderRenderStyles) string {
-	cleanPath := sanitizeFinderText(filepath.ToSlash(strings.TrimPrefix(path, "./")))
+func renderFinderFileRow(displayPath, query string, selected bool, width int, matcher *search.FuzzyMatcher, st finderRenderStyles) string {
+	cleanPath := sanitizeFinderText(filepath.ToSlash(strings.TrimPrefix(displayPath, "./")))
 	avail := width - 3 // prefix " ▸ " or "   "
 	if avail < 6 {
 		avail = 6
@@ -582,20 +688,48 @@ func renderFinderFileRow(path, query string, selected bool, width int, st finder
 	}
 
 	dir, base := splitDisplayPath(display)
+	positions := computeDisplayMatchPositions(matcher, query, cleanPath, display)
 
 	if selected {
+		highlighted := renderFuzzyHighlight(dir, base, positions, st.selDir, st.selBase, st.selMatch)
 		return st.selPtr.Render(" ▸ ") +
-			st.selDir.Render(dir) +
-			st.selBase.Render(base) +
+			highlighted +
 			st.selPad.Render(strings.Repeat(" ", padRight))
 	}
 
-	highlighted := renderFuzzyHighlight(dir, base, query, st.dir, st.base, st.match)
+	highlighted := renderFuzzyHighlight(dir, base, positions, st.dir, st.base, st.match)
 	return st.bgFill.Render("   ") + highlighted + st.bgFill.Render(strings.Repeat(" ", padRight))
 }
 
-func renderFinderGrepRow(g *search.GrepResult, query string, selected bool, width int, st finderRenderStyles) string {
-	cleanPath := sanitizeFinderText(filepath.ToSlash(strings.TrimPrefix(g.Path, "./")))
+func computeDisplayMatchPositions(matcher *search.FuzzyMatcher, query, cleanPath, display string) []int {
+	if strings.TrimSpace(query) == "" || matcher == nil {
+		return nil
+	}
+	matched, _, rawPos := matcher.MatchPositions(query, cleanPath)
+	if !matched || len(rawPos) == 0 {
+		return nil
+	}
+	if display == cleanPath {
+		return rawPos
+	}
+	// Left-truncated display starts with "…" followed by the trailing runes of cleanPath.
+	cleanLen := len([]rune(cleanPath))
+	displayLen := len([]rune(display))
+	if displayLen <= 1 {
+		return nil
+	}
+	dropped := cleanLen - (displayLen - 1)
+	out := make([]int, 0, len(rawPos))
+	for _, idx := range rawPos {
+		if idx >= dropped {
+			out = append(out, idx-dropped+1)
+		}
+	}
+	return out
+}
+
+func renderFinderGrepRow(displayPath string, g *search.GrepResult, query string, selected bool, width int, st finderRenderStyles) string {
+	cleanPath := sanitizeFinderText(filepath.ToSlash(strings.TrimPrefix(displayPath, "./")))
 	lineNumStr := fmt.Sprintf(":%d", g.Line)
 	snippet := strings.TrimSpace(sanitizeFinderText(g.Content))
 
@@ -705,23 +839,20 @@ func sanitizeFinderText(s string) string {
 
 // renderFuzzyHighlight batches contiguous spans sharing the same style so each
 // row invokes lipgloss.Style.Render only a handful of times instead of once per rune.
-func renderFuzzyHighlight(dir, base, query string, dirStyle, baseStyle, matchStyle lipgloss.Style) string {
-	if strings.TrimSpace(query) == "" {
+func renderFuzzyHighlight(dir, base string, positions []int, dirStyle, baseStyle, matchStyle lipgloss.Style) string {
+	if len(positions) == 0 {
 		return dirStyle.Render(dir) + baseStyle.Render(base)
 	}
 	full := []rune(dir + base)
-	dirLen := len([]rune(dir))
-	qRunes := []rune(strings.ToLower(query))
-	matched := make([]bool, len(full))
-	qi := 0
-	for i, r := range full {
-		if qi < len(qRunes) && unicode.ToLower(r) == qRunes[qi] {
-			matched[i] = true
-			qi++
-		}
+	if len(full) == 0 {
+		return ""
 	}
-	if qi < len(qRunes) {
-		return dirStyle.Render(dir) + baseStyle.Render(base)
+	dirLen := len([]rune(dir))
+	matched := make([]bool, len(full))
+	for _, idx := range positions {
+		if idx >= 0 && idx < len(full) {
+			matched[idx] = true
+		}
 	}
 
 	const (

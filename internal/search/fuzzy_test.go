@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -31,6 +32,88 @@ func TestFuzzyMatcher(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFuzzyMatcherOptimalPositionsAndRanking(t *testing.T) {
+	fm := NewFuzzyMatcher()
+
+	t.Run("contiguous substring beats scattered earlier characters", func(t *testing.T) {
+		path := "/home/io/workspace/larry/internal/search/replace.go"
+		ok, _, pos := fm.MatchPositions("/search", path)
+		if !ok {
+			t.Fatal("expected match")
+		}
+		// Must highlight "/search" at indices 33..39, NOT scattered across /home/io/workspace/larry/
+		want := []int{33, 34, 35, 36, 37, 38, 39}
+		if !reflect.DeepEqual(pos, want) {
+			t.Fatalf("MatchPositions(\"/search\", %q) = %v, want %v", path, pos, want)
+		}
+	})
+
+	t.Run("basename match beats directory match", func(t *testing.T) {
+		ok1, s1, pos1 := fm.MatchPositions("/search", "internal/search/search.go")
+		ok2, s2, pos2 := fm.MatchPositions("/search", "internal/search/replace.go")
+		if !ok1 || !ok2 {
+			t.Fatalf("expected both to match, got ok1=%v ok2=%v", ok1, ok2)
+		}
+		if s1 <= s2 {
+			t.Fatalf("expected basename match score (%d) > dir match score (%d)", s1, s2)
+		}
+		// Should highlight "/search" in basename (indices 15..21), not dir (8..14)
+		wantBasename := []int{15, 16, 17, 18, 19, 20, 21}
+		if !reflect.DeepEqual(pos1, wantBasename) {
+			t.Fatalf("basename positions = %v, want %v", pos1, wantBasename)
+		}
+		wantDir := []int{8, 9, 10, 11, 12, 13, 14}
+		if !reflect.DeepEqual(pos2, wantDir) {
+			t.Fatalf("dir positions = %v, want %v", pos2, wantDir)
+		}
+	})
+
+	t.Run("relative paths reject unrelated files for /search", func(t *testing.T) {
+		for _, unrelated := range []string{
+			"internal/ui/omarchy.go",
+			"internal/ui/omarchy_test.go",
+			"internal/ui/perf_bench_test.go",
+		} {
+			if ok, _ := fm.Match("/search", unrelated); ok {
+				t.Fatalf("expected %q NOT to match \"/search\"", unrelated)
+			}
+		}
+	})
+
+	t.Run("contiguous match beats scattered boundary match", func(t *testing.T) {
+		ok1, s1 := fm.Match("search", "internal/search/fuzzy.go")
+		ok2, s2 := fm.Match("search", "a/s_e_a_r_c_h.go")
+		if !ok1 || !ok2 {
+			t.Fatalf("expected both to match, got ok1=%v ok2=%v", ok1, ok2)
+		}
+		if s1 <= s2 {
+			t.Fatalf("expected contiguous dir match (%d) > scattered basename match (%d)", s1, s2)
+		}
+	})
+
+	t.Run("shorter basename wins tie among basename matches", func(t *testing.T) {
+		_, sExact := fm.Match("search", "internal/search/search.go")
+		_, sCmd := fm.Match("search", "internal/ui/search_cmd.go")
+		_, sTest := fm.Match("search", "internal/search/search_test.go")
+		if !(sExact > sCmd && sCmd > sTest) {
+			t.Fatalf("expected search.go (%d) > search_cmd.go (%d) > search_test.go (%d)", sExact, sCmd, sTest)
+		}
+	})
+
+	t.Run("multi-token and trailing space queries", func(t *testing.T) {
+		ok, _, pos := fm.MatchPositions("search test", "internal/search/fuzzy_test.go")
+		if !ok {
+			t.Fatal("expected multi-token match")
+		}
+		if len(pos) != len("search")+len("test") {
+			t.Fatalf("expected %d highlighted positions, got %v", len("search")+len("test"), pos)
+		}
+		if ok, _ := fm.Match("search ", "internal/search/search.go"); !ok {
+			t.Fatal("expected trailing space query to still match")
+		}
+	})
 }
 
 func TestDirectoryScanner(t *testing.T) {

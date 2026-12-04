@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -24,7 +26,8 @@ const (
 )
 
 type FileResult struct {
-	Path string
+	Path        string
+	DisplayPath string
 }
 
 type GrepResult struct {
@@ -45,27 +48,356 @@ func NewFuzzyMatcher() *FuzzyMatcher {
 	return &FuzzyMatcher{}
 }
 
+// Match returns whether pattern fuzzy-matches text along with a relevance score
+// where higher scores indicate better matches (contiguous runs, path/word
+// boundaries, basename matches, and shorter paths rank highest).
 func (fm *FuzzyMatcher) Match(pattern, text string) (bool, int) {
+	matched, score, _ := fm.match(pattern, text, false)
+	return matched, score
+}
+
+// MatchPositions returns whether pattern fuzzy-matches text, its relevance score,
+// and the sorted rune indices in text corresponding to the highest-scoring alignment.
+func (fm *FuzzyMatcher) MatchPositions(pattern, text string) (bool, int, []int) {
+	return fm.match(pattern, text, true)
+}
+
+func (fm *FuzzyMatcher) match(pattern, text string, wantPositions bool) (bool, int, []int) {
 	if pattern == "" {
-		return true, 0
+		return true, 0, nil
 	}
 
-	pattern = strings.ToLower(pattern)
-	text = strings.ToLower(text)
+	if ok, score, pos := matchSingle(pattern, text, wantPositions); ok {
+		return true, score, pos
+	}
 
-	patternIdx := 0
-	score := 0
-	matched := 0
+	// Support space-separated multi-token queries (fzf-style AND across tokens)
+	// and gracefully handle trailing whitespace while typing.
+	if strings.ContainsRune(pattern, ' ') {
+		tokens := strings.Fields(pattern)
+		if len(tokens) == 0 {
+			return false, 0, nil
+		}
+		if len(tokens) == 1 {
+			return matchSingle(tokens[0], text, wantPositions)
+		}
+		totalScore := 0
+		var mergedPos []int
+		for _, tok := range tokens {
+			ok, sc, pos := matchSingle(tok, text, wantPositions)
+			if !ok {
+				return false, 0, nil
+			}
+			totalScore += sc
+			if wantPositions {
+				mergedPos = append(mergedPos, pos...)
+			}
+		}
+		if wantPositions && len(mergedPos) > 1 {
+			sort.Ints(mergedPos)
+			w := 1
+			for i := 1; i < len(mergedPos); i++ {
+				if mergedPos[i] != mergedPos[w-1] {
+					mergedPos[w] = mergedPos[i]
+					w++
+				}
+			}
+			mergedPos = mergedPos[:w]
+		}
+		return true, totalScore, mergedPos
+	}
 
-	for i := 0; i < len(text) && patternIdx < len(pattern); i++ {
-		if text[i] == pattern[patternIdx] {
-			patternIdx++
-			score += i * 10
-			matched++
+	return false, 0, nil
+}
+
+func asciiSubsequenceCheck(pattern, text string) (matched bool, isASCII bool) {
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] >= utf8.RuneSelf {
+			return false, false
+		}
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] >= utf8.RuneSelf {
+			return false, false
+		}
+	}
+	if len(pattern) > len(text) {
+		return false, true
+	}
+	pi := 0
+	pb := asciiLowerNorm(pattern[0])
+	for ti := 0; ti < len(text); ti++ {
+		if asciiLowerNorm(text[ti]) == pb {
+			pi++
+			if pi == len(pattern) {
+				return true, true
+			}
+			pb = asciiLowerNorm(pattern[pi])
+		}
+	}
+	return false, true
+}
+
+func asciiLowerNorm(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	if b == '\\' {
+		return '/'
+	}
+	return b
+}
+
+func runeLowerNorm(r rune) rune {
+	if r == '\\' {
+		return '/'
+	}
+	return unicode.ToLower(r)
+}
+
+func matchSingle(pattern, text string, wantPositions bool) (bool, int, []int) {
+	if pattern == "" {
+		return true, 0, nil
+	}
+
+	// Fast zero-allocation ASCII subsequence pre-check eliminates ~95%+ of
+	// non-matching paths in nanoseconds before touching DP tables.
+	if ok, isASCII := asciiSubsequenceCheck(pattern, text); isASCII {
+		if !ok {
+			return false, 0, nil
 		}
 	}
 
-	return patternIdx == len(pattern), score
+	pRunes := []rune(pattern)
+	tRunes := []rune(text)
+	m, n := len(pRunes), len(tRunes)
+	if m > n {
+		return false, 0, nil
+	}
+
+	pLower := make([]rune, m)
+	for i, r := range pRunes {
+		pLower[i] = runeLowerNorm(r)
+	}
+	tLower := make([]rune, n)
+	lastSlash := -1
+	for j, r := range tRunes {
+		lr := runeLowerNorm(r)
+		tLower[j] = lr
+		if lr == '/' {
+			lastSlash = j
+		}
+	}
+
+	// Rune subsequence pre-check for non-ASCII inputs
+	pi := 0
+	for j := 0; j < n && pi < m; j++ {
+		if tLower[j] == pLower[pi] {
+			pi++
+		}
+	}
+	if pi < m {
+		return false, 0, nil
+	}
+
+	const (
+		baseMatch        = 16
+		consecutiveBonus = 36
+		slashBoundary    = 28
+		startBoundary    = 28
+		wordSepBoundary  = 16
+		camelBoundary    = 14
+		basenameBonus    = 8
+		exactCaseBonus   = 4
+		gapStartPenalty  = 12
+		gapExtendPenalty = 2
+		negInf           = -1 << 29
+		maxDPPattern     = 64
+		maxDPText        = 512
+	)
+
+	// Guard against pathological inputs with a bounded linear fallback.
+	if m > maxDPPattern || n > maxDPText {
+		var pos []int
+		if wantPositions {
+			pos = make([]int, 0, m)
+		}
+		score := 0
+		pi = 0
+		prevIdx := -2
+		for j := 0; j < n && pi < m; j++ {
+			if tLower[j] == pLower[pi] {
+				score += baseMatch
+				if j == prevIdx+1 {
+					score += consecutiveBonus
+				}
+				if j > lastSlash {
+					score += basenameBonus
+				}
+				if wantPositions {
+					pos = append(pos, j)
+				}
+				prevIdx = j
+				pi++
+			}
+		}
+		return true, score - (n - m), pos
+	}
+
+	// Precompute per-character positional bonuses in text.
+	bonus := make([]int, n)
+	for j := 0; j < n; j++ {
+		b := baseMatch
+		if j == 0 {
+			b += startBoundary
+		} else {
+			prev := tRunes[j-1]
+			curr := tRunes[j]
+			switch {
+			case prev == '/' || prev == '\\':
+				b += slashBoundary
+			case prev == '_' || prev == '-' || prev == '.' || prev == ' ':
+				b += wordSepBoundary
+			case (unicode.IsLower(prev) || unicode.IsDigit(prev)) && unicode.IsUpper(curr):
+				b += camelBoundary
+			}
+		}
+		if j > lastSlash {
+			b += basenameBonus
+		}
+		bonus[j] = b
+	}
+
+	prevMatch := make([]int, n)
+	currMatch := make([]int, n)
+	prevGap := make([]int, n)
+	currGap := make([]int, n)
+
+	var prevGapArg, currGapArg, backtrack []int
+	if wantPositions {
+		prevGapArg = make([]int, n)
+		currGapArg = make([]int, n)
+		backtrack = make([]int, m*n)
+	}
+
+	// Row 0
+	for j := 0; j < n; j++ {
+		if tLower[j] == pLower[0] {
+			sc := bonus[j]
+			if tRunes[j] == pRunes[0] {
+				sc += exactCaseBonus
+			}
+			prevMatch[j] = sc
+		} else {
+			prevMatch[j] = negInf
+		}
+
+		bestGap := negInf
+		bestArg := -1
+		if j > 0 && prevGap[j-1] > negInf {
+			bestGap = prevGap[j-1] - gapExtendPenalty
+			if wantPositions {
+				bestArg = prevGapArg[j-1]
+			}
+		}
+		if prevMatch[j] > negInf {
+			cand := prevMatch[j] - gapStartPenalty
+			if cand >= bestGap {
+				bestGap = cand
+				bestArg = j
+			}
+		}
+		prevGap[j] = bestGap
+		if wantPositions {
+			prevGapArg[j] = bestArg
+		}
+	}
+
+	// Rows 1..m-1
+	for i := 1; i < m; i++ {
+		rowOff := i * n
+		for j := 0; j < n; j++ {
+			currMatch[j] = negInf
+			from := -1
+			if j >= i && tLower[j] == pLower[i] {
+				cb := bonus[j]
+				if tRunes[j] == pRunes[i] {
+					cb += exactCaseBonus
+				}
+				best := negInf
+				if prevMatch[j-1] > negInf {
+					best = prevMatch[j-1] + cb + consecutiveBonus
+					from = j - 1
+				}
+				if j >= 2 && prevGap[j-2] > negInf {
+					cand := prevGap[j-2] + cb
+					if cand > best {
+						best = cand
+						if wantPositions {
+							from = prevGapArg[j-2]
+						}
+					}
+				}
+				currMatch[j] = best
+			}
+			if wantPositions {
+				backtrack[rowOff+j] = from
+			}
+
+			bestGap := negInf
+			bestArg := -1
+			if j > 0 && currGap[j-1] > negInf {
+				bestGap = currGap[j-1] - gapExtendPenalty
+				if wantPositions {
+					bestArg = currGapArg[j-1]
+				}
+			}
+			if currMatch[j] > negInf {
+				cand := currMatch[j] - gapStartPenalty
+				if cand >= bestGap {
+					bestGap = cand
+					bestArg = j
+				}
+			}
+			currGap[j] = bestGap
+			if wantPositions {
+				currGapArg[j] = bestArg
+			}
+		}
+		prevMatch, currMatch = currMatch, prevMatch
+		prevGap, currGap = currGap, prevGap
+		if wantPositions {
+			prevGapArg, currGapArg = currGapArg, prevGapArg
+		}
+	}
+
+	bestScore := negInf
+	bestJ := -1
+	for j := m - 1; j < n; j++ {
+		if prevMatch[j] >= bestScore && prevMatch[j] > negInf {
+			bestScore = prevMatch[j]
+			bestJ = j
+		}
+	}
+	if bestJ < 0 {
+		return false, 0, nil
+	}
+
+	var positions []int
+	if wantPositions {
+		positions = make([]int, m)
+		j := bestJ
+		for i := m - 1; i >= 0; i-- {
+			positions[i] = j
+			if i > 0 {
+				j = backtrack[i*n+j]
+			}
+		}
+	}
+
+	basenameLen := n - (lastSlash + 1)
+	finalScore := bestScore - (n - m) - basenameLen/2
+	return true, finalScore, positions
 }
 
 type DirectoryScanner struct {

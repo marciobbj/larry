@@ -257,3 +257,62 @@ func TestGlobalFinderCachesFilesAndNavigatesFastWithLargeBuffer(t *testing.T) {
 	}
 }
 
+func TestGlobalFinderMatchesRelativePathsAndRanksBestFirst(t *testing.T) {
+	root := "/home/io/workspace/larry"
+	finder := NewFinderModelInRoot(root, 100, 24)
+
+	files := make([]string, 0, 120)
+	// Put 105 unrelated files first to verify ranking happens before the 100-result cap
+	for i := 0; i < 105; i++ {
+		files = append(files, fmt.Sprintf("%s/pkg/sub_%03d/item_%03d.go", root, i, i))
+	}
+	files = append(files,
+		root+"/internal/ui/omarchy.go",
+		root+"/internal/ui/perf_bench_test.go",
+		root+"/internal/search/replace.go",
+		root+"/internal/search/replace_test.go",
+		root+"/internal/ui/search_cmd.go",
+		root+"/internal/search/search.go",
+	)
+
+	finder, _ = finder.Update(searchMsg{
+		seq:   finder.searchSeq,
+		files: files,
+	})
+	finder.textInput.SetValue("/search")
+	finder.filterFilesSync()
+
+	if len(finder.results) != 4 {
+		var got []string
+		for _, r := range finder.results {
+			got = append(got, r.File.DisplayPath)
+		}
+		t.Fatalf("expected 4 matches for \"/search\" (excluding omarchy/perf_bench), got %d: %v", len(finder.results), got)
+	}
+
+	// Best ranked match must be search.go, followed by search_cmd.go, replace.go, replace_test.go
+	wantDisplay := []string{
+		"internal/search/search.go",
+		"internal/ui/search_cmd.go",
+		"internal/search/replace.go",
+		"internal/search/replace_test.go",
+	}
+	for i, want := range wantDisplay {
+		if finder.results[i].File.DisplayPath != want {
+			t.Fatalf("result[%d].DisplayPath = %q, want %q", i, finder.results[i].File.DisplayPath, want)
+		}
+		if finder.results[i].File.Path != root+"/"+want {
+			t.Fatalf("result[%d].Path = %q, want full path %q", i, finder.results[i].File.Path, root+"/"+want)
+		}
+	}
+
+	// Rendered view must display relative paths, never leaking the workspace root prefix
+	plain := stripANSI(finder.Render(96, 20))
+	if strings.Contains(plain, "/home/io/workspace/larry") {
+		t.Fatalf("expected finder to render relative paths, leaked absolute root:\n%s", plain)
+	}
+	if !strings.Contains(plain, "internal/search/search.go") {
+		t.Fatalf("expected relative path in rendered finder output:\n%s", plain)
+	}
+}
+
