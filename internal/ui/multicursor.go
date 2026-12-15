@@ -10,7 +10,10 @@ import (
 	"larry/internal/search"
 )
 
-const maxMultiCursors = 2000
+const (
+	maxMultiCursors    = 2000
+	maxOccurrenceCount = 10000
+)
 
 // CursorSelection represents a single cursor and optional selection range.
 type CursorSelection struct {
@@ -56,9 +59,17 @@ type occurrenceCache struct {
 	lineCount  int
 	startRow   int
 	endRow     int
-	pStartRow  int
-	pStartCol  int
 	byRow      map[int][]colSpan
+
+	countQuery     string
+	countVer       int
+	countLineCount int
+	totalCount     int
+	countCapped    bool
+}
+
+func spansOverlap(aStart, aEnd, bStart, bEnd int) bool {
+	return aStart < bEnd && bStart < aEnd
 }
 
 func isWordRune(r rune) bool {
@@ -118,14 +129,12 @@ func findLineOccurrences(line, query string, qRuneLen int) []colSpan {
 	return spans
 }
 
-// findOccurrencesInRange finds occurrences of query ONLY within [fromRow, toRow)
-// and at or after (minRow, minCol), keeping rendering strictly O(H).
-func findOccurrencesInRange(lines []string, query string, fromRow, toRow, minRow, minCol int) map[int][]colSpan {
+// findOccurrencesInRange finds all occurrences of query within the visible
+// range [fromRow, toRow) across the entire file (above and below cursor),
+// keeping rendering strictly O(H).
+func findOccurrencesInRange(lines []string, query string, fromRow, toRow int) map[int][]colSpan {
 	if query == "" || len(lines) == 0 {
 		return nil
-	}
-	if fromRow < minRow {
-		fromRow = minRow
 	}
 	if fromRow < 0 {
 		fromRow = 0
@@ -145,34 +154,34 @@ func findOccurrencesInRange(lines []string, query string, fromRow, toRow, minRow
 		if len(spans) == 0 {
 			continue
 		}
-		if row == minRow && minCol > 0 {
-			filtered := spans[:0]
-			for _, sp := range spans {
-				if sp.start >= minCol {
-					filtered = append(filtered, sp)
-				}
-			}
-			spans = filtered
+		if byRow == nil {
+			byRow = make(map[int][]colSpan)
 		}
-		if len(spans) > 0 {
-			if byRow == nil {
-				byRow = make(map[int][]colSpan)
-			}
-			byRow[row] = spans
-		}
+		byRow[row] = spans
 	}
 	return byRow
 }
 
-// findNextOccurrenceFrom streams forward from (fromRow, fromCol) using stdlib
-// strings.Index and stops immediately on the very first unselected match.
-func findNextOccurrenceFrom(lines []string, query string, fromRow, fromCol int, isAlreadySelected func(row, col, length int) bool) (search.SearchMatch, bool) {
-	if query == "" || fromRow < 0 || fromRow >= len(lines) {
+// findNextOccurrenceInRange streams forward from (fromRow, fromCol) up to endRow
+// (exclusive) using stdlib strings.Index and stops immediately on the very first
+// unselected match.
+func findNextOccurrenceInRange(lines []string, query string, fromRow, fromCol, endRow int, isAlreadySelected func(row, col, length int) bool) (search.SearchMatch, bool) {
+	if query == "" || len(lines) == 0 {
+		return search.SearchMatch{}, false
+	}
+	if fromRow < 0 {
+		fromRow = 0
+		fromCol = 0
+	}
+	if endRow > len(lines) {
+		endRow = len(lines)
+	}
+	if fromRow >= endRow {
 		return search.SearchMatch{}, false
 	}
 	qRuneLen := utf8.RuneCountInString(query)
 
-	for row := fromRow; row < len(lines); row++ {
+	for row := fromRow; row < endRow; row++ {
 		spans := findLineOccurrences(lines[row], query, qRuneLen)
 		for _, sp := range spans {
 			if row == fromRow && sp.start < fromCol {
@@ -280,43 +289,122 @@ func (m Model) singleLineSelectedText() string {
 	return text
 }
 
-// getVisibleOccurrences computes matching occurrences strictly within the
-// visible viewport [viewStartRow, viewEndRow) AND from the primary cursor
-// downward — O(H) regardless of total file size.
+// getVisibleOccurrences computes all matching occurrences within the visible
+// viewport [viewStartRow, viewEndRow) across the entire file (above and below
+// the cursor) — strictly O(H) regardless of total file size.
 func (m Model) getVisibleOccurrences(viewStartRow, viewEndRow int) map[int][]colSpan {
 	query := m.singleLineSelectedText()
 	if query == "" {
 		return nil
 	}
-	pStartRow, pStartCol, _, _ := m.primaryCursor().normalizedBounds()
 	if m.occCache != nil {
 		oc := m.occCache
 		if oc.query == query &&
 			oc.contentVer == m.visualLineVersion &&
 			oc.lineCount == len(m.Lines) &&
 			oc.startRow == viewStartRow &&
-			oc.endRow == viewEndRow &&
-			oc.pStartRow == pStartRow &&
-			oc.pStartCol == pStartCol {
+			oc.endRow == viewEndRow {
 			return oc.byRow
 		}
-		byRow := findOccurrencesInRange(m.Lines, query, viewStartRow, viewEndRow, pStartRow, pStartCol)
+		byRow := findOccurrencesInRange(m.Lines, query, viewStartRow, viewEndRow)
 		oc.query = query
 		oc.contentVer = m.visualLineVersion
 		oc.lineCount = len(m.Lines)
 		oc.startRow = viewStartRow
 		oc.endRow = viewEndRow
-		oc.pStartRow = pStartRow
-		oc.pStartCol = pStartCol
 		oc.byRow = byRow
 		return byRow
 	}
-	return findOccurrencesInRange(m.Lines, query, viewStartRow, viewEndRow, pStartRow, pStartCol)
+	return findOccurrencesInRange(m.Lines, query, viewStartRow, viewEndRow)
+}
+
+// countFileOccurrences counts non-overlapping occurrences of query across the
+// entire buffer using SIMD-accelerated strings.Count, capped at maxOccurrenceCount
+// and cached in m.occCache until the query or buffer changes.
+func (m Model) countFileOccurrences(query string) (int, bool) {
+	if query == "" || len(m.Lines) == 0 {
+		return 0, false
+	}
+	if m.occCache != nil {
+		oc := m.occCache
+		if oc.countQuery == query &&
+			oc.countVer == m.visualLineVersion &&
+			oc.countLineCount == len(m.Lines) {
+			return oc.totalCount, oc.countCapped
+		}
+	}
+
+	total := 0
+	capped := false
+	for _, line := range m.Lines {
+		if len(line) < len(query) {
+			continue
+		}
+		c := strings.Count(line, query)
+		if c > 0 {
+			total += c
+			if total > maxOccurrenceCount {
+				total = maxOccurrenceCount
+				capped = true
+				break
+			}
+		}
+	}
+
+	if m.occCache != nil {
+		oc := m.occCache
+		oc.countQuery = query
+		oc.countVer = m.visualLineVersion
+		oc.countLineCount = len(m.Lines)
+		oc.totalCount = total
+		oc.countCapped = capped
+	}
+	return total, capped
+}
+
+func formatOccurrenceTotal(total int, capped bool) string {
+	if capped {
+		return fmt.Sprintf("%d+", total)
+	}
+	return fmt.Sprintf("%d", total)
+}
+
+// selectionOccurrenceStatus returns how many matching occurrences are currently
+// selected and the total number of occurrences in the file when a non-empty
+// single-line selection has at least one other occurrence in the document.
+func (m Model) selectionOccurrenceStatus() (selected int, total int, capped bool) {
+	query := m.singleLineSelectedText()
+	if query == "" {
+		return 0, 0, false
+	}
+	total, capped = m.countFileOccurrences(query)
+	if total <= 1 {
+		return 0, 0, false
+	}
+	if !m.hasMultiCursor() {
+		return 1, total, capped
+	}
+	for _, c := range m.allCursors() {
+		if !c.Selecting {
+			continue
+		}
+		sr, sc, er, ec := c.normalizedBounds()
+		if sr == er && extractRangeText(m.Lines, sr, sc, er, ec) == query {
+			selected++
+		}
+	}
+	if selected < 1 {
+		selected = 1
+	}
+	if !capped && selected > total {
+		selected = total
+	}
+	return selected, total, capped
 }
 
 // selectNextOccurrence selects the word under the cursor (if nothing is selected),
-// or streams forward to add a cursor & selection on the next occurrence BELOW
-// the last cursor (never wrapping above, never scanning past the next match).
+// or streams forward to add a cursor & selection on the next unselected occurrence,
+// wrapping around to the top of the file like VS Code's Ctrl+D.
 func (m Model) selectNextOccurrence() Model {
 	if len(m.Lines) == 0 {
 		return m
@@ -332,7 +420,13 @@ func (m Model) selectNextOccurrence() Model {
 		m.startCol = start
 		m.CursorCol = end
 		m.selecting = true
-		m.statusMsg = fmt.Sprintf("Selected %q", m.getSelectedText())
+		word := m.getSelectedText()
+		total, capped := m.countFileOccurrences(word)
+		if total > 1 {
+			m.statusMsg = fmt.Sprintf("Selected %q (1/%s)", word, formatOccurrenceTotal(total, capped))
+		} else {
+			m.statusMsg = fmt.Sprintf("Selected %q", word)
+		}
 		return m
 	}
 
@@ -347,24 +441,38 @@ func (m Model) selectNextOccurrence() Model {
 		return m
 	}
 
-	type selKey struct{ row, col, endCol int }
-	selectedSet := make(map[selKey]struct{}, len(cursors))
+	selectedByRow := make(map[int][]colSpan, len(cursors))
 	for _, c := range cursors {
 		sr, sc, er, ec := c.normalizedBounds()
 		if sr == er {
-			selectedSet[selKey{sr, sc, ec}] = struct{}{}
+			selectedByRow[sr] = append(selectedByRow[sr], colSpan{start: sc, end: ec})
 		}
+	}
+	isAlreadySelected := func(row, col, length int) bool {
+		endCol := col + length
+		for _, sp := range selectedByRow[row] {
+			if spansOverlap(col, endCol, sp.start, sp.end) {
+				return true
+			}
+		}
+		return false
 	}
 
 	last := cursors[len(cursors)-1]
 	_, _, lastEndRow, lastEndCol := last.normalizedBounds()
 
-	mt, found := findNextOccurrenceFrom(m.Lines, query, lastEndRow, lastEndCol, func(row, col, length int) bool {
-		_, exists := selectedSet[selKey{row, col, col + length}]
-		return exists
-	})
+	wrapped := false
+	mt, found := findNextOccurrenceInRange(m.Lines, query, lastEndRow, lastEndCol, len(m.Lines), isAlreadySelected)
 	if !found {
-		m.statusMsg = fmt.Sprintf("No more occurrences below (%d selected)", len(cursors))
+		mt, found = findNextOccurrenceInRange(m.Lines, query, 0, 0, lastEndRow+1, isAlreadySelected)
+		wrapped = found
+	}
+	if !found {
+		if len(cursors) == 1 {
+			m.statusMsg = "No other occurrences"
+		} else {
+			m.statusMsg = fmt.Sprintf("All %d occurrences selected", len(cursors))
+		}
 		return m
 	}
 
@@ -376,12 +484,21 @@ func (m Model) selectNextOccurrence() Model {
 		Selecting: true,
 	})
 	m.setAllCursors(cursors)
-	m.statusMsg = fmt.Sprintf("%d occurrences selected", len(m.allCursors()))
+	total, capped := m.countFileOccurrences(query)
+	count := len(m.allCursors())
+	if total < count {
+		total = count
+	}
+	if wrapped {
+		m.statusMsg = fmt.Sprintf("%d/%s occurrences selected (wrapped)", count, formatOccurrenceTotal(total, capped))
+	} else {
+		m.statusMsg = fmt.Sprintf("%d/%s occurrences selected", count, formatOccurrenceTotal(total, capped))
+	}
 	return m
 }
 
-// selectAllOccurrences selects occurrences of the currently selected text
-// (or the word under the cursor) from the cursor downward, capped at maxMultiCursors.
+// selectAllOccurrences selects all occurrences of the currently selected text
+// (or the word under the cursor) across the entire file, capped at maxMultiCursors.
 func (m Model) selectAllOccurrences() Model {
 	if len(m.Lines) == 0 {
 		return m
@@ -410,13 +527,10 @@ func (m Model) selectAllOccurrences() Model {
 	cursors := []CursorSelection{primary}
 	capped := false
 
-	for row := psr; row < len(m.Lines); row++ {
+	for row := 0; row < len(m.Lines); row++ {
 		spans := findLineOccurrences(m.Lines[row], query, qRuneLen)
 		for _, sp := range spans {
-			if row == psr && sp.start < psc {
-				continue
-			}
-			if row == psr && row == per && sp.start == psc && sp.end == pec {
+			if row == psr && row == per && spansOverlap(sp.start, sp.end, psc, pec) {
 				continue
 			}
 			if len(cursors) >= maxMultiCursors {
@@ -438,9 +552,9 @@ func (m Model) selectAllOccurrences() Model {
 
 	m.setAllCursors(cursors)
 	if capped {
-		m.statusMsg = fmt.Sprintf("Selected first %d occurrences below (limit reached)", maxMultiCursors)
+		m.statusMsg = fmt.Sprintf("Selected first %d occurrences (limit reached)", maxMultiCursors)
 	} else {
-		m.statusMsg = fmt.Sprintf("Selected %d occurrences below of %q", len(m.allCursors()), query)
+		m.statusMsg = fmt.Sprintf("Selected %d occurrences of %q", len(m.allCursors()), query)
 	}
 	return m
 }

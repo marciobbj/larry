@@ -2,6 +2,7 @@ package ui
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -9,9 +10,9 @@ import (
 	"larry/internal/config"
 )
 
-func TestSelectNextOccurrenceDownwardOnlyAndEditAllWithUndoRedo(t *testing.T) {
+func TestSelectNextOccurrenceWrapAroundAndEditAllWithUndoRedo(t *testing.T) {
 	lines := []string{
-		"const foo = 0 // above cursor, must NOT be selected",
+		"const foo = 0 // above cursor, must be highlighted & wrapped to",
 		"let foo = foo + 1",
 		"print(foo)",
 		"return foo",
@@ -20,53 +21,69 @@ func TestSelectNextOccurrenceDownwardOnlyAndEditAllWithUndoRedo(t *testing.T) {
 	m.Width = 80
 	m.Height = 20
 	m.CursorRow = 1
-	m.CursorCol = 4 // on first "foo" of line 1
+	m.CursorCol = 4 // start of first "foo" on line 1
 
-	// 1st Ctrl+K selects "foo" under cursor
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
-	m = updated.(Model)
+	// Select "foo" manually with Shift+Right (normal word selection workflow)
+	for i := 0; i < 3; i++ {
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+		m = updated.(Model)
+	}
 	if !m.selecting || m.getSelectedText() != "foo" {
-		t.Fatalf("expected word 'foo' selected, got selecting=%v text=%q", m.selecting, m.getSelectedText())
+		t.Fatalf("expected word 'foo' selected via Shift+Right, got selecting=%v text=%q", m.selecting, m.getSelectedText())
 	}
 
-	// Occurrence highlights must ONLY include matches from cursor downward (4 matches, NOT line 0!)
+	// Occurrence highlights must include matches across the ENTIRE file (including line 0 above cursor!)
 	occByRow := m.getVisibleOccurrences(0, len(m.Lines))
+	if len(occByRow[0]) != 1 {
+		t.Fatalf("expected occurrence above cursor on line 0 to be highlighted, got %+v", occByRow)
+	}
 	totalOccs := 0
-	for row, spans := range occByRow {
-		if row == 0 {
-			t.Fatalf("occurrence above cursor (line 0) must NOT be highlighted: %+v", occByRow)
-		}
+	for _, spans := range occByRow {
 		totalOccs += len(spans)
 	}
-	if totalOccs != 4 {
-		t.Fatalf("expected 4 downward occurrences (lines 1,1,2,3), got %d: %+v", totalOccs, occByRow)
+	if totalOccs != 5 {
+		t.Fatalf("expected 5 total occurrences (lines 0,1,1,2,3), got %d: %+v", totalOccs, occByRow)
 	}
 
-	// 2nd Alt+I selects second "foo" on line 1 (same line!)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}, Alt: true})
-	m = updated.(Model)
-	// 3rd Ctrl+K selects "foo" on line 2
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
-	m = updated.(Model)
-	// 4th Ctrl+K selects "foo" on line 3
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
-	m = updated.(Model)
-	// 5th Ctrl+K must NOT wrap around to line 0!
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
-	m = updated.(Model)
-
-	if got := len(m.allCursors()); got != 4 {
-		t.Fatalf("expected 4 cursors (downward only, no wrap to line 0), got %d", got)
+	selCount, totCount, capped := m.selectionOccurrenceStatus()
+	if selCount != 1 || totCount != 5 || capped {
+		t.Fatalf("selectionOccurrenceStatus() = (%d, %d, %v), want (1, 5, false)", selCount, totCount, capped)
 	}
 
-	// Type "barBaz" across all 4 cursors simultaneously (including 2 on the same line!)
+	// 1st Alt+I selects second "foo" on line 1 (same line)
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}, Alt: true})
+	m = updated.(Model)
+	// 2nd Ctrl+K selects "foo" on line 2
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	m = updated.(Model)
+	// 3rd Ctrl+K selects "foo" on line 3
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	m = updated.(Model)
+	// 4th Ctrl+K wraps around to line 0!
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	m = updated.(Model)
+	if !strings.Contains(m.statusMsg, "wrapped") {
+		t.Fatalf("expected wrapped status message, got %q", m.statusMsg)
+	}
+	// 5th Ctrl+K stops because all 5 occurrences are already selected
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	m = updated.(Model)
+
+	if got := len(m.allCursors()); got != 5 {
+		t.Fatalf("expected 5 cursors (all occurrences with wrap-around), got %d", got)
+	}
+	if !strings.Contains(m.statusMsg, "All 5 occurrences selected") {
+		t.Fatalf("expected all-selected status message, got %q", m.statusMsg)
+	}
+
+	// Type "barBaz" across all 5 cursors simultaneously (including above primary and 2 on the same line!)
 	for _, r := range "barBaz" {
 		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 		m = updated.(Model)
 	}
 
 	wantLines := []string{
-		"const foo = 0 // above cursor, must NOT be selected",
+		"const barBaz = 0 // above cursor, must be highlighted & wrapped to",
 		"let barBaz = barBaz + 1",
 		"print(barBaz)",
 		"return barBaz",
@@ -101,7 +118,53 @@ func TestSelectNextOccurrenceDownwardOnlyAndEditAllWithUndoRedo(t *testing.T) {
 	}
 }
 
-func TestSelectAllOccurrencesBelowAndVerticalMultiCursor(t *testing.T) {
+func TestBackwardShiftLeftSelectionWrapsOnSameLineAndAvoidsOverlap(t *testing.T) {
+	m := InitialModel("test.txt", []string{"alpha beta alpha"}, config.DefaultConfig())
+	m.Width = 80
+	m.Height = 20
+	m.CursorRow = 0
+	m.CursorCol = 16 // end of second "alpha"
+
+	// Select "alpha" backwards with Shift+Left
+	for i := 0; i < 5; i++ {
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftLeft})
+		m = updated.(Model)
+	}
+	if m.getSelectedText() != "alpha" {
+		t.Fatalf("expected 'alpha' selected backwards, got %q", m.getSelectedText())
+	}
+
+	// Ctrl+K wraps to the first "alpha" on the same line
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	m = updated.(Model)
+	if len(m.allCursors()) != 2 {
+		t.Fatalf("expected 2 cursors after same-line wrap, got %d", len(m.allCursors()))
+	}
+
+	for _, r := range "omega" {
+		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = updated.(Model)
+	}
+	if m.Lines[0] != "omega beta omega" {
+		t.Fatalf("line after edit = %q, want %q", m.Lines[0], "omega beta omega")
+	}
+
+	// Overlap guard: manually selecting "aa" at col 1..3 in "aaa" must not select overlapping col 0..2
+	mo := InitialModel("overlap.txt", []string{"aaa"}, config.DefaultConfig())
+	mo.CursorRow = 0
+	mo.CursorCol = 1
+	for i := 0; i < 2; i++ {
+		u, _ := mo.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+		mo = u.(Model)
+	}
+	u, _ := mo.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	mo = u.(Model)
+	if len(mo.allCursors()) != 1 {
+		t.Fatalf("expected overlap guard to keep 1 cursor, got %d", len(mo.allCursors()))
+	}
+}
+
+func TestSelectAllOccurrencesWholeFileAndVerticalMultiCursor(t *testing.T) {
 	lines := []string{
 		"item one",
 		"item two",
@@ -114,18 +177,18 @@ func TestSelectAllOccurrencesBelowAndVerticalMultiCursor(t *testing.T) {
 	m.CursorRow = 1
 	m.CursorCol = 1 // on "item" of line 1
 
-	// Ctrl+B selects all occurrences of "item" from line 1 downward (lines 1, 2, 3 — NOT line 0!)
+	// Ctrl+B selects ALL occurrences of "item" across the entire file (including line 0 above cursor!)
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlB})
 	m = updated.(Model)
-	if len(m.allCursors()) != 3 {
-		t.Fatalf("expected 3 cursors (lines 1..3), got %d", len(m.allCursors()))
+	if len(m.allCursors()) != 4 {
+		t.Fatalf("expected 4 cursors (lines 0..3), got %d", len(m.allCursors()))
 	}
 
-	// Press Backspace to delete "item" on lines 1..3
+	// Press Backspace to delete "item" on all 4 lines
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
 	m = updated.(Model)
 	want := []string{
-		"item one",
+		" one",
 		" two",
 		" three",
 		" four",
@@ -154,7 +217,7 @@ func TestSelectAllOccurrencesBelowAndVerticalMultiCursor(t *testing.T) {
 	m = updated.(Model)
 
 	wantBullets := []string{
-		"- item one",
+		"-  one",
 		"-  two",
 		"-  three",
 		" four",
@@ -165,7 +228,7 @@ func TestSelectAllOccurrencesBelowAndVerticalMultiCursor(t *testing.T) {
 }
 
 func TestMultiCursorStaysFastOnLargeFile(t *testing.T) {
-	// 50,000-line file verifying O(H) viewport highlighting, streaming Ctrl+K, and O(k) undo/redo
+	// 50,000-line file verifying O(H) viewport highlighting, capped occurrence counting, streaming Ctrl+K, and O(k) undo/redo
 	const totalLines = 50000
 	lines := make([]string, totalLines)
 	for i := range lines {
@@ -185,6 +248,12 @@ func TestMultiCursorStaysFastOnLargeFile(t *testing.T) {
 	}
 	if len(m.allCursors()) != 5 {
 		t.Fatalf("expected 5 cursors, got %d", len(m.allCursors()))
+	}
+
+	// Occurrence count must be capped cleanly and cached
+	sel, tot, capped := m.selectionOccurrenceStatus()
+	if sel != 5 || tot != maxOccurrenceCount || !capped {
+		t.Fatalf("selectionOccurrenceStatus() = (%d, %d, %v), want (5, %d, true)", sel, tot, capped, maxOccurrenceCount)
 	}
 
 	// Render viewport (must scan only visible ~38 rows)

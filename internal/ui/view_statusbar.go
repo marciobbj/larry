@@ -32,6 +32,9 @@ type statusBarCacheKey struct {
 	searchQuery   string
 	searchCount   int
 	searchIndex   int
+	occSelected   int
+	occTotal      int
+	occCapped     bool
 	themeVer      int
 	profile       termenv.Profile
 	pluginUIVer   int64
@@ -78,6 +81,8 @@ func (m *Model) renderStatusBar() string {
 		}
 	}
 
+	occSelected, occTotal, occCapped := m.selectionOccurrenceStatus()
+
 	key := statusBarCacheKey{
 		width:         width,
 		fileName:      m.FileName,
@@ -97,6 +102,9 @@ func (m *Model) renderStatusBar() string {
 		searchQuery:   m.searchQuery,
 		searchCount:   len(m.searchResults),
 		searchIndex:   m.currentResultIndex,
+		occSelected:   occSelected,
+		occTotal:      occTotal,
+		occCapped:     occCapped,
 		themeVer:      themeVersion,
 		profile:       lipgloss.ColorProfile(),
 		pluginUIVer:   pluginUIVer,
@@ -108,7 +116,7 @@ func (m *Model) renderStatusBar() string {
 		return m.statusCache.rendered
 	}
 
-	rendered := m.renderStatusBarUncached(width)
+	rendered := m.renderStatusBarUncached(width, occSelected, occTotal, occCapped)
 	if m.statusCache != nil {
 		m.statusCache.key = key
 		m.statusCache.rendered = rendered
@@ -117,7 +125,7 @@ func (m *Model) renderStatusBar() string {
 	return rendered
 }
 
-func (m *Model) renderStatusBarUncached(width int) string {
+func (m *Model) renderStatusBarUncached(width, occSelected, occTotal int, occCapped bool) string {
 	p := activePalette
 	barBg := p.Surface
 	pillBg := p.Background
@@ -226,10 +234,14 @@ func (m *Model) renderStatusBarUncached(width int) string {
 				Render(" " + msg + " "),
 		)
 		rightStr, rightW = seg.text, seg.width
-	} else if diagSeg, ok := m.renderCursorDiagnosticSegment(p, pillBg, maxRightW); ok {
-		rightStr, rightW = diagSeg.text, diagSeg.width
+	} else if occTotal <= 1 {
+		if diagSeg, ok := m.renderCursorDiagnosticSegment(p, pillBg, maxRightW); ok {
+			rightStr, rightW = diagSeg.text, diagSeg.width
+		} else {
+			rightStr, rightW = m.renderRightTelemetry(p, barBg, pillBg, sepDot, maxRightW, occSelected, occTotal, occCapped)
+		}
 	} else {
-		rightStr, rightW = m.renderRightTelemetry(p, barBg, pillBg, sepDot, maxRightW)
+		rightStr, rightW = m.renderRightTelemetry(p, barBg, pillBg, sepDot, maxRightW, occSelected, occTotal, occCapped)
 	}
 
 	// ── 5. Compose left side within remaining width (never wraps) ──
@@ -451,7 +463,7 @@ func (m Model) renderCursorDiagnosticSegment(p UIPalette, pillBg lipgloss.Color,
 	return seg, true
 }
 
-func (m Model) renderRightTelemetry(p UIPalette, barBg, pillBg lipgloss.Color, sepDot string, maxW int) (string, int) {
+func (m Model) renderRightTelemetry(p UIPalette, barBg, pillBg lipgloss.Color, sepDot string, maxW, occSelected, occTotal int, occCapped bool) (string, int) {
 	if maxW < 6 {
 		return "", 0
 	}
@@ -485,23 +497,39 @@ func (m Model) renderRightTelemetry(p UIPalette, barBg, pillBg lipgloss.Color, s
 	}
 
 	// ── Editor / Preview / Search telemetry ──
-	var items []statusSegment
-
-	// Search match counter when active
+	var searchSeg *statusSegment
 	if len(m.searchResults) > 0 {
 		matchStr := fmt.Sprintf("%d/%d", m.currentResultIndex+1, len(m.searchResults))
 		if m.searchQuery != "" {
 			q := truncateDisplay(m.searchQuery, 14)
 			matchStr = fmt.Sprintf("“%s” %s", q, matchStr)
 		}
-		items = append(items, makeStatusSegment(
+		seg := makeStatusSegment(
 			lipgloss.NewStyle().Background(barBg).Foreground(p.Yellow).Bold(true).Render(matchStr),
-		))
+		)
+		searchSeg = &seg
 	}
 
-	// Language / filetype
+	var occLong, occShort *statusSegment
+	if occTotal > 1 {
+		totalStr := formatOccurrenceTotal(occTotal, occCapped)
+		occSt := lipgloss.NewStyle().Background(barBg).Foreground(p.Cyan).Bold(true)
+		if occSelected < occTotal || occCapped {
+			hint := keySt.Render("(" + leader + "+k)")
+			l := makeStatusSegment(occSt.Render(fmt.Sprintf("%d/%s matches ", occSelected, totalStr)) + hint)
+			s := makeStatusSegment(occSt.Render(fmt.Sprintf("%d/%s ", occSelected, totalStr)) + hint)
+			occLong, occShort = &l, &s
+		} else {
+			l := makeStatusSegment(occSt.Render(fmt.Sprintf("%d/%s matches", occSelected, totalStr)))
+			s := makeStatusSegment(occSt.Render(fmt.Sprintf("%d/%s", occSelected, totalStr)))
+			occLong, occShort = &l, &s
+		}
+	}
+
+	var langSeg *statusSegment
 	if lang := detectStatusLanguage(m.FileName); lang != "" {
-		items = append(items, makeStatusSegment(mutedSt.Render(lang)))
+		seg := makeStatusSegment(mutedSt.Render(lang))
+		langSeg = &seg
 	}
 
 	// Cursor position (1-based)
@@ -519,20 +547,42 @@ func (m Model) renderRightTelemetry(p UIPalette, barBg, pillBg lipgloss.Color, s
 	// Scroll progress
 	pct := makeStatusSegment(mutedSt.Render(scrollProgressLabel(m.CursorRow, len(m.Lines))))
 
-	// Try full layout: [search?, lang?, Ln X, Col Y, pct] + [Help pill]
-	full := append(append([]statusSegment{}, items...), posLong, pct)
-	if out, w, ok := joinRightWithHelp(full, helpPill, sepDot, bgFill, maxW); ok {
+	buildTelemetry := func(includeSearch, includeLang bool, occ *statusSegment, pos statusSegment, includePct bool) []statusSegment {
+		var segs []statusSegment
+		if includeSearch && searchSeg != nil {
+			segs = append(segs, *searchSeg)
+		}
+		if occ != nil {
+			segs = append(segs, *occ)
+		}
+		if includeLang && langSeg != nil {
+			segs = append(segs, *langSeg)
+		}
+		segs = append(segs, pos)
+		if includePct {
+			segs = append(segs, pct)
+		}
+		return segs
+	}
+
+	// Try full layout: [search?, occLong?, lang?, Ln X, Col Y, pct] + [Help pill]
+	if out, w, ok := joinRightWithHelp(buildTelemetry(true, true, occLong, posLong, true), helpPill, sepDot, bgFill, maxW); ok {
 		return out, w
 	}
 
 	// Drop language first
-	var noLang []statusSegment
-	if len(m.searchResults) > 0 && len(items) > 0 {
-		noLang = append(noLang, items[0])
-	}
-	noLang = append(noLang, posLong, pct)
-	if out, w, ok := joinRightWithHelp(noLang, helpPill, sepDot, bgFill, maxW); ok {
+	if out, w, ok := joinRightWithHelp(buildTelemetry(true, false, occLong, posLong, true), helpPill, sepDot, bgFill, maxW); ok {
 		return out, w
+	}
+
+	// Compact occurrence badge if active
+	if occShort != nil {
+		if out, w, ok := joinRightWithHelp(buildTelemetry(true, false, occShort, posLong, true), helpPill, sepDot, bgFill, maxW); ok {
+			return out, w
+		}
+		if out, w, ok := joinRightWithHelp(buildTelemetry(false, false, occShort, posShort, false), helpPill, sepDot, bgFill, maxW); ok {
+			return out, w
+		}
 	}
 
 	// Compact position + Help pill
