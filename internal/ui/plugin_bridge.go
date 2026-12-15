@@ -428,6 +428,8 @@ func (m Model) openCommandPalette() Model {
 		{ID: "builtin.toggle_tree", Category: "Editor", Label: "Toggle File Tree", Shortcut: leader + "+o"},
 		{ID: "builtin.finder", Category: "Search", Label: "Global Finder (Files / Grep)", Shortcut: leader + "+p"},
 		{ID: "builtin.global_replace", Category: "Search", Label: "Global Replace", Shortcut: leader + "+w"},
+		{ID: "builtin.select_next_occurrence", Category: "Multi-Cursor", Label: "Select Next Occurrence", Shortcut: leader + "+k"},
+		{ID: "builtin.select_all_occurrences", Category: "Multi-Cursor", Label: "Select All Occurrences", Shortcut: leader + "+b"},
 		{ID: "builtin.help", Category: "Editor", Label: "Keyboard Shortcuts Help", Shortcut: leader + "+h"},
 		{ID: "builtin.diagnostics_list", Category: "Diagnostics", Label: "Show File Diagnostics"},
 		{ID: "builtin.diagnostics_next", Category: "Diagnostics", Label: "Jump to Next Diagnostic"},
@@ -503,6 +505,10 @@ func (m Model) executePaletteEntry(chosen PickerEntry) (Model, tea.Cmd) {
 		return m.openGlobalFinder()
 	case "builtin.global_replace":
 		m = m.openGlobalReplace()
+	case "builtin.select_next_occurrence":
+		m = m.selectNextOccurrence()
+	case "builtin.select_all_occurrences":
+		m = m.selectAllOccurrences()
 	case "builtin.help":
 		m.showHelp = true
 		m.helpScroll = 0

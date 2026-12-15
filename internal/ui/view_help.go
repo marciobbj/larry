@@ -97,8 +97,8 @@ func (m Model) viewHelpMenu(base string) string {
 			Title: "Multi-Cursor",
 			Color: p.Magenta,
 			Items: []helpItem{
-				{leader + "+k / Alt+i", "Select next below"},
-				{leader + "+b", "Select all below"},
+				{leader + "+k / Alt+i", "Next occurrence"},
+				{leader + "+b / Alt+I", "All occurrences"},
 				{secondary + "+↑ / ↓", "Add cursor up/down"},
 				{"Esc", "Clear extra cursors"},
 			},

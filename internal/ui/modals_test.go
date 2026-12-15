@@ -94,7 +94,7 @@ func TestHelpMenuLayoutResponsiveAndScrollable(t *testing.T) {
 
 	view := m.View()
 	plain := stripANSI(view)
-	for _, want := range []string{"LARRY", "Keyboard Shortcuts", "Files & Tabs", "Search & Replace", "File Tree", "Editing", "Multi-Cursor", "Navigation & Selection"} {
+	for _, want := range []string{"LARRY", "Keyboard Shortcuts", "Files & Tabs", "Search & Replace", "File Tree", "Editing", "Multi-Cursor", "Next occurrence", "All occurrences", "Navigation & Selection"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("expected help menu to contain %q, got:\n%s", want, plain)
 		}
