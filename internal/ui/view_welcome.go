@@ -7,7 +7,7 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-var AppVersion = "v1.2.6"
+var AppVersion = "v1.3.0"
 
 func (m Model) viewWelcome() string {
 	width := m.mainContentWidth()
