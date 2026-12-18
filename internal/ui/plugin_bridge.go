@@ -424,6 +424,7 @@ func (m Model) openCommandPalette() Model {
 
 	entries := []PickerEntry{
 		{ID: "builtin.save", Category: "Editor", Label: "Save File", Shortcut: leader + "+s"},
+		{ID: "builtin.toggle_comment", Category: "Editor", Label: "Toggle Line Comment", Shortcut: leader + "+/"},
 		{ID: "builtin.toggle_wrap", Category: "Editor", Label: "Toggle Word Wrap", Shortcut: leader + "+l"},
 		{ID: "builtin.toggle_tree", Category: "Editor", Label: "Toggle File Tree", Shortcut: leader + "+o"},
 		{ID: "builtin.finder", Category: "Search", Label: "Global Finder (Files / Grep)", Shortcut: leader + "+p"},
@@ -494,6 +495,8 @@ func (m Model) executePaletteEntry(chosen PickerEntry) (Model, tea.Cmd) {
 			m.textInput.SetValue("")
 			m.textInput.Prompt = "Filename: "
 		}
+	case "builtin.toggle_comment":
+		m = m.toggleLineComment()
 	case "builtin.toggle_wrap":
 		m.Config.WordWrap = !m.Config.WordWrap
 		m.xOffset = 0
