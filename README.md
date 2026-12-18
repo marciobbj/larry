@@ -9,7 +9,7 @@
 
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-a6e3a1?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v1.3.0-c6a0f6?style=flat-square)](https://github.com/marciobbj/larry/releases)
+[![Version](https://img.shields.io/badge/Version-v1.4.0-c6a0f6?style=flat-square)](https://github.com/marciobbj/larry/releases)
 
 </div>
 
@@ -29,6 +29,7 @@ Larry sits in the sweet spot between **Nano** and **Neovim**: familiar shortcuts
 - **Global Replace (`Leader+W`)**: Project-scoped search & replace with live `before → after` diff previews, per-file `[x]`/`[ ]` selection toggles, confirmation guard, and automatic buffer sync across all open tabs.
 - **Syntax Highlighting**: 200+ languages via `chroma` with cached full-file tokenization for multi-line constructs (XML tags/comments, Markdown fenced code blocks, embedded HTML in Markdown, and block comments), with O(H) fallback for huge files.
 - **Multi-Cursor & Occurrence Selection (`Leader+K` / `Alt+I`)**: Selecting any word or text (e.g. with `Shift+←/→`) highlights all matching occurrences across the file and shows the live match counter (`1/N matches`) in the status bar. Press `Leader+K` (or `Alt+I`) to add a cursor to the next occurrence (wrapping around the file), `Leader+B` (or `Alt+Shift+I`) to select all occurrences, or `Alt+↑`/`Alt+↓` to add vertical cursors — then edit, delete, copy/paste, and undo/redo all cursors simultaneously (`Esc` returns to single cursor).
+- **Smart Toggle Comment (`Ctrl+/` / `Alt+/`)**: Comment or uncomment the current line, a multi-line selection (with aligned indentation and skipped blank lines), or multiple cursors at once with atomic undo/redo. Automatically detects the right comment syntax for each language (file extension, special filenames like `Dockerfile`/`Makefile`, Chroma lexer fallback, and `#!` shebangs), including block-only languages like HTML, XML, Markdown, and CSS.
 - **Word Wrap Toggle (`Leader+L`)**: No-wrap with smooth horizontal scrolling by default (clean consecutive line numbers with zero gaps), toggleable live to aligned word wrap anytime.
 - **Instant Markdown Preview (`Leader+U`)**: Side-by-side live rendered Markdown split view synchronized with your cursor position.
 - **Omarchy Native Theming**: Set `"theme": "omarchy"` (automatic default on Omarchy systems) to adopt your desktop color scheme across the entire UI and syntax highlighting — with **live reload** when you switch Omarchy themes.
@@ -117,6 +118,7 @@ larry -config ./custom_config.json myfile.txt
 | **Undo / Redo** | `Leader+Z` / `Leader+R` |
 | **Copy / Cut / Paste** | `Leader+C` / `Leader+X` / `Leader+V` |
 | **Select All** | `Leader+A` |
+| **Toggle Line Comment** | `Ctrl+/` or `Alt+/` *(terminals map `Ctrl+/` to `Ctrl+_`)* |
 | **Indent / Dedent** | `Tab` / `Shift+Tab` |
 | **Toggle Word Wrap** | `Leader+L` |
 | **Markdown Split Preview** | `Leader+U` |

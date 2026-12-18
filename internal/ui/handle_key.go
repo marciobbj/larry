@@ -97,6 +97,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m = m.addCursorBelow()
 		return m, nil
 
+	case key.Matches(msg, m.KeyMap.ToggleComment):
+		m = m.toggleLineComment()
+		return m, nil
+
 	case key.Matches(msg, m.KeyMap.ToggleWordWrap):
 		m.Config.WordWrap = !m.Config.WordWrap
 		m.xOffset = 0

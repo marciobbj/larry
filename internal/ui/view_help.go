@@ -91,6 +91,7 @@ func (m Model) viewHelpMenu(base string) string {
 				{leader + "+x", "Cut"},
 				{leader + "+v", "Paste"},
 				{leader + "+a", "Select all"},
+				{leader + "+/ / " + secondary + "+/", "Toggle comment"},
 			},
 		},
 		{

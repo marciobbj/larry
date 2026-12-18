@@ -60,6 +60,7 @@ type KeyMap struct {
 	AddCursorDown         key.Binding
 	CommandPalette        key.Binding
 	ThemePicker           key.Binding
+	ToggleComment         key.Binding
 }
 
 func normalizeLeaderKey(leader string) string {
@@ -83,6 +84,9 @@ func NewKeyMap(leader string) KeyMap {
 	addCursorDownKeys := []string{"alt+down"}
 	paletteKeys := []string{"alt+p", "f1"}
 	themePickerKeys := []string{"alt+t"}
+	// Terminals send ASCII 0x1F ("ctrl+_") for Ctrl+/; include "ctrl+/" for
+	// enhanced keyboard protocols and "alt+/" as a universal fallback.
+	toggleCommentKeys := []string{"ctrl+_", "ctrl+/", "alt+/"}
 	if leader == "alt" {
 		prevTabKeys = append(prevTabKeys, "ctrl+left")
 		nextTabKeys = append(nextTabKeys, "ctrl+right")
@@ -90,6 +94,7 @@ func NewKeyMap(leader string) KeyMap {
 		addCursorDownKeys = []string{"ctrl+down"}
 		paletteKeys = []string{"ctrl+p", "f1"}
 		themePickerKeys = []string{"ctrl+t"}
+		toggleCommentKeys = []string{"alt+/", "ctrl+_", "ctrl+/"}
 	} else {
 		prevTabKeys = append(prevTabKeys, "alt+left")
 		nextTabKeys = append(nextTabKeys, "alt+right")
@@ -149,6 +154,7 @@ func NewKeyMap(leader string) KeyMap {
 		AddCursorDown:         key.NewBinding(key.WithKeys(addCursorDownKeys...)),
 		CommandPalette:        key.NewBinding(key.WithKeys(paletteKeys...)),
 		ThemePicker:           key.NewBinding(key.WithKeys(themePickerKeys...)),
+		ToggleComment:         key.NewBinding(key.WithKeys(toggleCommentKeys...)),
 	}
 }
 
