@@ -42,6 +42,29 @@ func FindNextWordBoundary(lines []string, row, col int) (int, int) {
 	return row, col
 }
 
+// SelectNextWordBoundary advances to the last character of the next word so
+// inclusive block-cursor selection selects the word itself without trailing
+// whitespace or punctuation.
+func SelectNextWordBoundary(lines []string, row, col int, alreadySelecting bool) (int, int) {
+	if len(lines) == 0 {
+		return 0, 0
+	}
+	row = clampInt(row, 0, len(lines)-1)
+	lineLen := lineRuneLen(lines, row)
+	if lineLen == 0 {
+		return row, 0
+	}
+	start := col
+	if alreadySelecting && start < lineLen {
+		start++
+	}
+	newRow, end := FindNextWordBoundary(lines, row, start)
+	if end > 0 {
+		end--
+	}
+	return newRow, end
+}
+
 func FindPrevWordBoundary(lines []string, row, col int) (int, int) {
 	if len(lines) == 0 {
 		return 0, 0

@@ -190,19 +190,15 @@ func (a *modelEditorAPI) DeleteRange(startRow, startCol, endRow, endCol int) {
 	startCol = clampInt(startCol, 0, lineRuneLen(a.m.Lines, startRow))
 	endCol = clampInt(endCol, 0, lineRuneLen(a.m.Lines, endRow))
 
-	a.m.startRow = startRow
-	a.m.startCol = startCol
-	a.m.CursorRow = endRow
-	a.m.CursorCol = endCol
-	a.m.selecting = true
-	deleted := a.m.getSelectedText()
+	sr, sc, er, ec := startRow, startCol, endRow, endCol
+	if sr > er || (sr == er && sc > ec) {
+		sr, er = er, sr
+		sc, ec = ec, sc
+	}
+	deleted := extractRangeText(a.m.Lines, sr, sc, er, ec)
 	if deleted != "" {
-		sr, sc := startRow, startCol
-		if sr > endRow || (sr == endRow && sc > endCol) {
-			sr, sc = endRow, endCol
-		}
 		a.m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: deleted})
-		*a.m = a.m.deleteSelectedText()
+		*a.m = a.m.deleteRange(sr, sc, er, ec)
 	} else {
 		a.m.selecting = false
 	}
@@ -231,11 +227,7 @@ func (a *modelEditorAPI) Selection() (bool, int, int, int, int) {
 	if !a.m.selecting {
 		return false, a.m.CursorRow, a.m.CursorCol, a.m.CursorRow, a.m.CursorCol
 	}
-	sr, sc, er, ec := a.m.startRow, a.m.startCol, a.m.CursorRow, a.m.CursorCol
-	if sr > er || (sr == er && sc > ec) {
-		sr, er = er, sr
-		sc, ec = ec, sc
-	}
+	sr, sc, er, ec := a.m.primaryCursor().selectionRange(a.m.Lines)
 	return true, sr, sc, er, ec
 }
 

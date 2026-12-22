@@ -41,106 +41,43 @@ var readClipboard = func(m Model) (string, error) {
 }
 
 func (m Model) getSelectedText() string {
-	if !m.selecting {
+	if !m.selecting || len(m.Lines) == 0 {
 		return ""
 	}
-
-	startRow, startCol := m.startRow, m.startCol
-	endRow, endCol := m.CursorRow, m.CursorCol
-
-	if startRow > endRow || (startRow == endRow && startCol > endCol) {
-		startRow, endRow = endRow, startRow
-		startCol, endCol = endCol, startCol
-	}
-
-	if startRow == endRow {
-		if startCol < 0 {
-			startCol = 0
-		}
-		line := []rune(m.Lines[startRow])
-		if endCol > len(line) {
-			endCol = len(line)
-		}
-		if startCol > len(line) {
-			startCol = len(line)
-		}
-		return string(line[startCol:endCol])
-	}
-
-	var builder strings.Builder
-	line := []rune(m.Lines[startRow])
-	if startCol < len(line) {
-		builder.WriteString(string(line[startCol:]))
-	}
-	builder.WriteString("\n")
-
-	for i := startRow + 1; i < endRow; i++ {
-		builder.WriteString(m.Lines[i])
-		builder.WriteString("\n")
-	}
-
-	line = []rune(m.Lines[endRow])
-	if endCol > len(line) {
-		endCol = len(line)
-	}
-	if endCol > 0 {
-		builder.WriteString(string(line[:endCol]))
-	}
-
-	return builder.String()
+	sr, sc, er, ec := m.primaryCursor().selectionRange(m.Lines)
+	return extractRangeText(m.Lines, sr, sc, er, ec)
 }
 
-func (m Model) deleteSelectedText() Model {
-	if !m.selecting {
-		return m
-	}
-
-	m.markModified()
-
-	startRow, startCol := m.startRow, m.startCol
-	endRow, endCol := m.CursorRow, m.CursorCol
-
-	if startRow > endRow || (startRow == endRow && startCol > endCol) {
-		startRow, endRow = endRow, startRow
-		startCol, endCol = endCol, startCol
-	}
-
-	if startRow == endRow {
-		line := []rune(m.Lines[startRow])
-		if startCol < 0 {
-			startCol = 0
-		}
-		if endCol > len(line) {
-			endCol = len(line)
-		}
-
-		newLine := append(line[:startCol], line[endCol:]...)
-		m.Lines[startRow] = string(newLine)
-		m.CursorRow = startRow
-		m.CursorCol = startCol
+// deleteRange deletes the half-open range [sr:sc .. er:ec) and places the
+// cursor at (sr, sc) with selecting cleared.
+func (m Model) deleteRange(sr, sc, er, ec int) Model {
+	if len(m.Lines) == 0 {
 		m.selecting = false
 		return m
 	}
-
-	startLine := []rune(m.Lines[startRow])
-	if startCol > len(startLine) {
-		startCol = len(startLine)
+	if sr > er || (sr == er && sc > ec) {
+		sr, er = er, sr
+		sc, ec = ec, sc
 	}
-	prefix := string(startLine[:startCol])
+	sr = clampInt(sr, 0, len(m.Lines)-1)
+	er = clampInt(er, 0, len(m.Lines)-1)
+	sc = clampInt(sc, 0, lineRuneLen(m.Lines, sr))
+	ec = clampInt(ec, 0, lineRuneLen(m.Lines, er))
 
-	endLine := []rune(m.Lines[endRow])
-	if endCol > len(endLine) {
-		endCol = len(endLine)
-	}
-	suffix := string(endLine[endCol:])
-
-	m.Lines[startRow] = prefix + suffix
-	m.Lines = append(m.Lines[:startRow+1], m.Lines[endRow+1:]...)
-
-	m.CursorRow = startRow
-	m.CursorCol = startCol
+	m.markModified()
+	applyRangeReplace(&m.Lines, sr, sc, er, ec, "")
+	m.CursorRow = sr
+	m.CursorCol = sc
 	m.selecting = false
 	return m
+}
+
+func (m Model) deleteSelectedText() Model {
+	if !m.selecting || len(m.Lines) == 0 {
+		return m
+	}
+	sr, sc, er, ec := m.primaryCursor().selectionRange(m.Lines)
+	return m.deleteRange(sr, sc, er, ec)
 }
 
 func (m Model) deleteEmptyLineAtCursor() Model {
@@ -292,21 +229,13 @@ func (m Model) undo() Model {
 
 	switch op.Type {
 	case OpInsert:
-		m.startRow = op.Row
-		m.startCol = op.Col
-
 		lines := strings.Split(op.Text, "\n")
-		if len(lines) == 1 {
-			m.CursorRow = op.Row
-			m.CursorCol = op.Col + len([]rune(lines[0]))
-		} else {
-			m.CursorRow = op.Row + len(lines) - 1
-			m.CursorCol = len([]rune(lines[len(lines)-1]))
+		endRow, endCol := op.Row, op.Col+len([]rune(lines[0]))
+		if len(lines) > 1 {
+			endRow = op.Row + len(lines) - 1
+			endCol = len([]rune(lines[len(lines)-1]))
 		}
-
-		m.selecting = true
-		m = m.deleteSelectedText()
-		m.selecting = false
+		m = m.deleteRange(op.Row, op.Col, endRow, endCol)
 
 	case OpDelete:
 		m.CursorRow = op.Row
@@ -355,19 +284,13 @@ func (m Model) redo() Model {
 		m = m.insertTextAtCursor(op.Text)
 
 	case OpDelete:
-		m.startRow = op.Row
-		m.startCol = op.Col
 		lines := strings.Split(op.Text, "\n")
-		if len(lines) == 1 {
-			m.CursorRow = op.Row
-			m.CursorCol = op.Col + len([]rune(lines[0]))
-		} else {
-			m.CursorRow = op.Row + len(lines) - 1
-			m.CursorCol = len([]rune(lines[len(lines)-1]))
+		endRow, endCol := op.Row, op.Col+len([]rune(lines[0]))
+		if len(lines) > 1 {
+			endRow = op.Row + len(lines) - 1
+			endCol = len([]rune(lines[len(lines)-1]))
 		}
-		m.selecting = true
-		m = m.deleteSelectedText()
-		m.selecting = false
+		m = m.deleteRange(op.Row, op.Col, endRow, endCol)
 
 	case OpMultiEdit:
 		for _, e := range op.RangeEdits {

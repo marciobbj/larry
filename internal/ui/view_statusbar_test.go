@@ -129,8 +129,8 @@ func TestStatusBarShowsOccurrenceCounterAndShortcutHint(t *testing.T) {
 	m.CursorRow = 2
 	m.CursorCol = 0 // start of "count"
 
-	// Select "count" with Shift+Right -> detects all 4 occurrences (above & below)
-	for i := 0; i < 5; i++ {
+	// Select "count" with Shift+Right (inclusive: 4 steps land on 't') -> detects all 4 occurrences (above & below)
+	for i := 0; i < 4; i++ {
 		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
 		m = updated.(Model)
 	}
@@ -187,7 +187,7 @@ func TestStatusBarShowsOccurrenceCounterAndShortcutHint(t *testing.T) {
 	// Selecting a unique word (only 1 occurrence) does not clutter status bar
 	m.CursorRow = 1
 	m.CursorCol = 0
-	for i := 0; i < len("uniqueOnly"); i++ {
+	for i := 0; i < len("uniqueOnly")-1; i++ {
 		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
 		m = updated.(Model)
 	}

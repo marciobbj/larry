@@ -457,7 +457,7 @@ func (m Model) targetCommentRows() []int {
 			rowSet[clampInt(c.Row, 0, maxRow)] = struct{}{}
 			continue
 		}
-		sr, _, er, ec := c.normalizedBounds()
+		sr, _, er, ec := c.selectionRange(m.Lines)
 		sr = clampInt(sr, 0, maxRow)
 		er = clampInt(er, 0, maxRow)
 		if er > sr && ec == 0 {

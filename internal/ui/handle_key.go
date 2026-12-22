@@ -219,7 +219,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 			if err != nil {
 				m.statusMsg = "Cut Error: " + err.Error()
 			} else {
-				m.pushUndo(EditOp{Type: OpDelete, Row: m.startRow, Col: m.startCol, Text: text})
+				sr, sc, _, _ := m.primaryCursor().selectionRange(m.Lines)
+				m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
 				m = m.deleteSelectedText()
 				m.statusMsg = "Cut to clipboard"
 			}
@@ -391,19 +392,36 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 
 	case key.Matches(msg, m.KeyMap.JumpWordRight) || key.Matches(msg, m.KeyMap.SelectWordRight):
+		selectingWord := key.Matches(msg, m.KeyMap.SelectWordRight)
 		if m.hasMultiCursor() {
-			m = m.multiMove(FindNextWordBoundary, key.Matches(msg, m.KeyMap.SelectWordRight))
+			if selectingWord {
+				cursors := m.allCursors()
+				for i := range cursors {
+					c := &cursors[i]
+					wasSelecting := c.Selecting
+					if !c.Selecting {
+						c.Selecting = true
+						c.StartRow, c.StartCol = c.Row, c.Col
+					}
+					c.Row, c.Col = SelectNextWordBoundary(m.Lines, c.Row, c.Col, wasSelecting)
+				}
+				m.setAllCursors(cursors)
+				return m, nil
+			}
+			m = m.multiMove(FindNextWordBoundary, false)
 			return m, nil
 		}
-		if key.Matches(msg, m.KeyMap.SelectWordRight) {
+		if selectingWord {
+			wasSelecting := m.selecting
 			if !m.selecting {
 				m.selecting = true
 				m.startRow, m.startCol = m.CursorRow, m.CursorCol
 			}
+			m.CursorRow, m.CursorCol = SelectNextWordBoundary(m.Lines, m.CursorRow, m.CursorCol, wasSelecting)
 		} else {
 			m.selecting = false
+			m.CursorRow, m.CursorCol = FindNextWordBoundary(m.Lines, m.CursorRow, m.CursorCol)
 		}
-		m.CursorRow, m.CursorCol = FindNextWordBoundary(m.Lines, m.CursorRow, m.CursorCol)
 
 	case key.Matches(msg, m.KeyMap.JumpWordLeft) || key.Matches(msg, m.KeyMap.SelectWordLeft):
 		if m.hasMultiCursor() {
@@ -505,7 +523,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 		if m.selecting {
 			text := m.getSelectedText()
-			m.pushUndo(EditOp{Type: OpDelete, Row: m.startRow, Col: m.startCol, Text: text})
+			sr, sc, _, _ := m.primaryCursor().selectionRange(m.Lines)
+			m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
 			m = m.deleteSelectedText()
 		}
 		if m.CursorRow >= 0 && m.CursorRow < len(m.Lines) {
@@ -535,10 +554,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 		if m.selecting {
 			text := m.getSelectedText()
-			sr, sc := m.startRow, m.startCol
-			if sr > m.CursorRow || (sr == m.CursorRow && sc > m.CursorCol) {
-				sr, sc = m.CursorRow, m.CursorCol
-			}
+			sr, sc, _, _ := m.primaryCursor().selectionRange(m.Lines)
 			m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
 			m = m.deleteSelectedText()
 		} else {
@@ -572,10 +588,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 		if m.selecting {
 			text := m.getSelectedText()
-			sr, sc := m.startRow, m.startCol
-			if sr > m.CursorRow || (sr == m.CursorRow && sc > m.CursorCol) {
-				sr, sc = m.CursorRow, m.CursorCol
-			}
+			sr, sc, _, _ := m.primaryCursor().selectionRange(m.Lines)
 			m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
 			m = m.deleteSelectedText()
 		} else if m.CursorRow >= 0 && m.CursorRow < len(m.Lines) {
@@ -706,7 +719,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 		if m.selecting {
 			text := m.getSelectedText()
-			m.pushUndo(EditOp{Type: OpDelete, Row: m.startRow, Col: m.startCol, Text: text})
+			sr, sc, _, _ := m.primaryCursor().selectionRange(m.Lines)
+			m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
 			m = m.deleteSelectedText()
 		}
 

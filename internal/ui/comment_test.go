@@ -197,17 +197,31 @@ func TestToggleCommentMixedSelectionAndNoSpaceUncomment(t *testing.T) {
 	}
 }
 
-func TestToggleCommentExcludesTrailingLineAtColZero(t *testing.T) {
-	m := InitialModel("main.go", []string{"a := 1", "b := 2", "c := 3"}, config.DefaultConfig())
+func TestToggleCommentIncludesCursorCharAtColZero(t *testing.T) {
+	// With inclusive block-cursor selection, ending at (2, 0) puts the cursor
+	// on 'c' (or '}' in a class block), so line 2 is part of the selection.
+	m := InitialModel("main.go", []string{"a := 1", "b := 2", "}"}, config.DefaultConfig())
 	m.selecting = true
 	m.startRow, m.startCol = 0, 0
-	m.CursorRow, m.CursorCol = 2, 0 // stops at start of row 2
+	m.CursorRow, m.CursorCol = 2, 0 // cursor sits on "}"
 
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlUnderscore})
 	m = updated.(Model)
-	want := []string{"// a := 1", "// b := 2", "c := 3"}
+	want := []string{"// a := 1", "// b := 2", "// }"}
 	if !reflect.DeepEqual(m.Lines, want) {
-		t.Fatalf("trailing col 0 = %#v, want %#v", m.Lines, want)
+		t.Fatalf("inclusive col 0 = %#v, want %#v", m.Lines, want)
+	}
+
+	// Trailing empty line at col 0 remains untouched.
+	m2 := InitialModel("main.go", []string{"a := 1", "b := 2", ""}, config.DefaultConfig())
+	m2.selecting = true
+	m2.startRow, m2.startCol = 0, 0
+	m2.CursorRow, m2.CursorCol = 2, 0
+	updated, _ = m2.Update(tea.KeyMsg{Type: tea.KeyCtrlUnderscore})
+	m2 = updated.(Model)
+	want2 := []string{"// a := 1", "// b := 2", ""}
+	if !reflect.DeepEqual(m2.Lines, want2) {
+		t.Fatalf("empty trailing line = %#v, want %#v", m2.Lines, want2)
 	}
 }
 
