@@ -1006,13 +1006,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if m.currReplaceIndex >= 0 && m.currReplaceIndex < len(m.replaceResults) {
 						match := m.replaceResults[m.currReplaceIndex]
 
-						m.startRow, m.startCol = match.Line, match.Col
-						m.CursorRow, m.CursorCol = match.Line, match.Col+match.Length
-						m.selecting = true
-
-						m.pushUndo(EditOp{Type: OpDelete, Row: m.startRow, Col: m.startCol, Text: m.replaceQuery})
-						m = m.deleteSelectedText()
-						m.pushUndo(EditOp{Type: OpInsert, Row: m.startRow, Col: m.startCol, Text: m.replaceWith})
+						m.pushUndo(EditOp{Type: OpDelete, Row: match.Line, Col: match.Col, Text: m.replaceQuery})
+						m = m.deleteRange(match.Line, match.Col, match.Line, match.Col+match.Length)
+						m.pushUndo(EditOp{Type: OpInsert, Row: match.Line, Col: match.Col, Text: m.replaceWith})
 						m = m.insertTextAtCursor(m.replaceWith)
 
 						searcher := search.NewBoyerMooreSearch(m.replaceQuery)

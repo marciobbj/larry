@@ -35,6 +35,29 @@ func (c CursorSelection) normalizedBounds() (sRow, sCol, eRow, eCol int) {
 	return sRow, sCol, eRow, eCol
 }
 
+// selectionRange converts an active inclusive block-cursor selection into a
+// normalized half-open [sRow:sCol .. eRow:eCol) rune range, including the
+// character at the end position (when not past EOL).
+func (c CursorSelection) selectionRange(lines []string) (sRow, sCol, eRow, eCol int) {
+	if !c.Selecting {
+		return c.Row, c.Col, c.Row, c.Col
+	}
+	if len(lines) == 0 {
+		return 0, 0, 0, 0
+	}
+	sRow, sCol, eRow, eCol = c.normalizedBounds()
+	sRow = clampInt(sRow, 0, len(lines)-1)
+	eRow = clampInt(eRow, 0, len(lines)-1)
+	sLen := lineRuneLen(lines, sRow)
+	eLen := lineRuneLen(lines, eRow)
+	sCol = clampInt(sCol, 0, sLen)
+	eCol = clampInt(eCol, 0, eLen)
+	if eCol < eLen {
+		eCol++
+	}
+	return sRow, sCol, eRow, eCol
+}
+
 // RangeEdit records a single atomic range replacement so multi-cursor undo/redo
 // runs in O(k) time and O(k) memory without ever cloning the whole file buffer.
 type RangeEdit struct {
@@ -241,7 +264,7 @@ func (m *Model) setAllCursors(cursors []CursorSelection) {
 		if c.Selecting {
 			c.StartRow = clampInt(c.StartRow, 0, maxRow)
 			c.StartCol = clampInt(c.StartCol, 0, lineRuneLen(m.Lines, c.StartRow))
-			if c.StartRow == c.Row && c.StartCol == c.Col {
+			if c.StartRow == c.Row && c.StartCol == c.Col && c.Col >= lineRuneLen(m.Lines, c.Row) {
 				c.Selecting = false
 			}
 		}
@@ -388,7 +411,7 @@ func (m Model) selectionOccurrenceStatus() (selected int, total int, capped bool
 		if !c.Selecting {
 			continue
 		}
-		sr, sc, er, ec := c.normalizedBounds()
+		sr, sc, er, ec := c.selectionRange(m.Lines)
 		if sr == er && extractRangeText(m.Lines, sr, sc, er, ec) == query {
 			selected++
 		}
@@ -418,7 +441,7 @@ func (m Model) selectNextOccurrence() Model {
 		}
 		m.startRow = m.CursorRow
 		m.startCol = start
-		m.CursorCol = end
+		m.CursorCol = end - 1
 		m.selecting = true
 		word := m.getSelectedText()
 		total, capped := m.countFileOccurrences(word)
@@ -443,7 +466,7 @@ func (m Model) selectNextOccurrence() Model {
 
 	selectedByRow := make(map[int][]colSpan, len(cursors))
 	for _, c := range cursors {
-		sr, sc, er, ec := c.normalizedBounds()
+		sr, sc, er, ec := c.selectionRange(m.Lines)
 		if sr == er {
 			selectedByRow[sr] = append(selectedByRow[sr], colSpan{start: sc, end: ec})
 		}
@@ -459,7 +482,7 @@ func (m Model) selectNextOccurrence() Model {
 	}
 
 	last := cursors[len(cursors)-1]
-	_, _, lastEndRow, lastEndCol := last.normalizedBounds()
+	_, _, lastEndRow, lastEndCol := last.selectionRange(m.Lines)
 
 	wrapped := false
 	mt, found := findNextOccurrenceInRange(m.Lines, query, lastEndRow, lastEndCol, len(m.Lines), isAlreadySelected)
@@ -480,7 +503,7 @@ func (m Model) selectNextOccurrence() Model {
 		StartRow:  mt.Line,
 		StartCol:  mt.Col,
 		Row:       mt.Line,
-		Col:       mt.Col + mt.Length,
+		Col:       mt.Col + mt.Length - 1,
 		Selecting: true,
 	})
 	m.setAllCursors(cursors)
@@ -511,7 +534,7 @@ func (m Model) selectAllOccurrences() Model {
 		}
 		m.startRow = m.CursorRow
 		m.startCol = start
-		m.CursorCol = end
+		m.CursorCol = end - 1
 		m.selecting = true
 	}
 
@@ -521,7 +544,7 @@ func (m Model) selectAllOccurrences() Model {
 	}
 
 	primary := m.primaryCursor()
-	psr, psc, per, pec := primary.normalizedBounds()
+	psr, psc, per, pec := primary.selectionRange(m.Lines)
 	qRuneLen := utf8.RuneCountInString(query)
 
 	cursors := []CursorSelection{primary}
@@ -541,7 +564,7 @@ func (m Model) selectAllOccurrences() Model {
 				StartRow:  row,
 				StartCol:  sp.start,
 				Row:       row,
-				Col:       sp.end,
+				Col:       sp.end - 1,
 				Selecting: true,
 			})
 		}
@@ -736,7 +759,7 @@ func (m Model) multiInsertText(text string) Model {
 	return m.runMultiEdit(func(lines *[]string, sorted []indexedCursor) []RangeEdit {
 		edits := make([]RangeEdit, 0, len(sorted))
 		for i := len(sorted) - 1; i >= 0; i-- {
-			sr, sc, er, ec := sorted[i].c.normalizedBounds()
+			sr, sc, er, ec := sorted[i].c.selectionRange(*lines)
 			oldText := extractRangeText(*lines, sr, sc, er, ec)
 			newRow, newCol := applyRangeReplace(lines, sr, sc, er, ec, text)
 			edits = append(edits, RangeEdit{
@@ -760,7 +783,7 @@ func (m Model) multiBackspace() Model {
 			c := sorted[i].c
 			var sr, sc, er, ec int
 			if c.Selecting {
-				sr, sc, er, ec = c.normalizedBounds()
+				sr, sc, er, ec = c.selectionRange(*lines)
 			} else if c.Col > 0 {
 				sr, sc, er, ec = c.Row, c.Col-1, c.Row, c.Col
 			} else if c.Row > 0 {
@@ -792,7 +815,7 @@ func (m Model) multiDelete() Model {
 			c := sorted[i].c
 			var sr, sc, er, ec int
 			if c.Selecting {
-				sr, sc, er, ec = c.normalizedBounds()
+				sr, sc, er, ec = c.selectionRange(*lines)
 			} else if lineLen := lineRuneLen(*lines, c.Row); c.Col < lineLen {
 				sr, sc, er, ec = c.Row, c.Col, c.Row, c.Col+1
 			} else if c.Row < len(*lines)-1 {
@@ -844,7 +867,7 @@ func (m Model) multiCopyText() string {
 			}
 			continue
 		}
-		sr, sc, er, ec := ic.c.normalizedBounds()
+		sr, sc, er, ec := ic.c.selectionRange(m.Lines)
 		parts = append(parts, extractRangeText(m.Lines, sr, sc, er, ec))
 	}
 	return strings.Join(parts, "\n")
@@ -863,7 +886,7 @@ func (m Model) multiPaste(text string) Model {
 			if perCursor {
 				payload = pasteLines[i]
 			}
-			sr, sc, er, ec := sorted[i].c.normalizedBounds()
+			sr, sc, er, ec := sorted[i].c.selectionRange(*lines)
 			oldText := extractRangeText(*lines, sr, sc, er, ec)
 			newRow, newCol := applyRangeReplace(lines, sr, sc, er, ec, payload)
 			edits = append(edits, RangeEdit{
