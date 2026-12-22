@@ -81,7 +81,7 @@ func (rs *editorRenderState) isSelected(row, col int) bool {
 				return true
 			}
 			if row == sr && row == er {
-				if col >= sc && col < ec {
+				if col >= sc && col <= ec {
 					return true
 				}
 			} else if row == sr {
@@ -89,7 +89,7 @@ func (rs *editorRenderState) isSelected(row, col int) bool {
 					return true
 				}
 			} else if row == er {
-				if col < ec {
+				if col <= ec {
 					return true
 				}
 			}
@@ -102,7 +102,7 @@ func (rs *editorRenderState) isSelected(row, col int) bool {
 			continue
 		}
 		sr, sc, er, ec := c.normalizedBounds()
-		if row == sr && row == er && col >= sc && col < ec {
+		if row == sr && row == er && col >= sc && col <= ec {
 			return true
 		}
 	}

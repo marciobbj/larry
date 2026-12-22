@@ -330,10 +330,10 @@ func TestDeleteDeletesForwardWhileBackspaceDeletesBackward(t *testing.T) {
 		m := InitialModel("test.txt", []string{"abcdef"}, config.DefaultConfig())
 		m.Width = 80
 		m.Height = 20
-		// Backwards selection from col 4 to col 1 ("bcd")
+		// Inclusive backwards selection from col 3 ('d') to col 1 ('b') -> "bcd"
 		m.selecting = true
 		m.startRow = 0
-		m.startCol = 4
+		m.startCol = 3
 		m.CursorRow = 0
 		m.CursorCol = 1
 
@@ -367,6 +367,98 @@ func TestDeleteDeletesForwardWhileBackspaceDeletesBackward(t *testing.T) {
 		}
 		if got.CursorRow != 0 || got.CursorCol != 1 {
 			t.Fatalf("cursor after Backspace = (%d, %d), want (0, 1)", got.CursorRow, got.CursorCol)
+		}
+	})
+}
+
+func TestInclusiveSelectionIncludesCharUnderCursor(t *testing.T) {
+	t.Run("multi-line Shift+Down includes closing brace at col 0", func(t *testing.T) {
+		lines := []string{
+			"class ReadingHomePage extends StatefulWidget {",
+			"  const ReadingHomePage({super.key});",
+			"",
+			"  @override",
+			"  State<ReadingHomePage> createState() => _ReadingHomePageState();",
+			"}",
+		}
+		m := InitialModel("home.dart", append([]string(nil), lines...), config.DefaultConfig())
+		m.Width = 100
+		m.Height = 20
+		m.CursorRow = 0
+		m.CursorCol = 0
+
+		for i := 0; i < 5; i++ {
+			updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftDown})
+			m = updated.(Model)
+		}
+		if m.CursorRow != 5 || m.CursorCol != 0 {
+			t.Fatalf("cursor = (%d,%d), want (5,0)", m.CursorRow, m.CursorCol)
+		}
+
+		wantText := "class ReadingHomePage extends StatefulWidget {\n  const ReadingHomePage({super.key});\n\n  @override\n  State<ReadingHomePage> createState() => _ReadingHomePageState();\n}"
+		if got := m.getSelectedText(); got != wantText {
+			t.Fatalf("getSelectedText() =\n%q\nwant\n%q", got, wantText)
+		}
+
+		rs := newEditorRenderState(&m, 0, len(m.Lines))
+		if !rs.isSelected(5, 0) {
+			t.Fatal("expected '}' at (5,0) to be marked selected in editorRenderState")
+		}
+
+		// Backspace deletes the entire class including "}" and Undo restores it
+		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = updated.(Model)
+		if !reflect.DeepEqual(m.Lines, []string{""}) {
+			t.Fatalf("lines after deleting inclusive selection = %#v, want [\"\"]", m.Lines)
+		}
+		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+		m = updated.(Model)
+		if !reflect.DeepEqual(m.Lines, lines) {
+			t.Fatalf("lines after Undo = %#v, want %#v", m.Lines, lines)
+		}
+	})
+
+	t.Run("horizontal Shift+Right and Shift+Left include cursor character", func(t *testing.T) {
+		m := InitialModel("test.txt", []string{"hello}"}, config.DefaultConfig())
+		m.CursorRow, m.CursorCol = 0, 0
+		for i := 0; i < 5; i++ {
+			u, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+			m = u.(Model)
+		}
+		if m.CursorCol != 5 || m.getSelectedText() != "hello}" {
+			t.Fatalf("forward inclusive = (col=%d, text=%q), want (col=5, text=%q)", m.CursorCol, m.getSelectedText(), "hello}")
+		}
+
+		// Backwards from EOL (col 6) selects "}" on 1st Shift+Left
+		m2 := InitialModel("test.txt", []string{"hello}"}, config.DefaultConfig())
+		m2.CursorRow, m2.CursorCol = 0, 6
+		u, _ := m2.Update(tea.KeyMsg{Type: tea.KeyShiftLeft})
+		m2 = u.(Model)
+		if m2.CursorCol != 5 || m2.getSelectedText() != "}" {
+			t.Fatalf("backward from EOL = (col=%d, text=%q), want (col=5, text=%q)", m2.CursorCol, m2.getSelectedText(), "}")
+		}
+	})
+
+	t.Run("Ctrl+Shift+Right selects whole words inclusively without trailing space", func(t *testing.T) {
+		m := InitialModel("test.txt", []string{"foo bar baz"}, config.DefaultConfig())
+		m.CursorRow, m.CursorCol = 0, 0
+
+		u, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlShiftRight})
+		m = u.(Model)
+		if m.getSelectedText() != "foo" || m.CursorCol != 2 {
+			t.Fatalf("1st SelectWordRight = (%q, col=%d), want (\"foo\", col=2)", m.getSelectedText(), m.CursorCol)
+		}
+
+		u, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlShiftRight})
+		m = u.(Model)
+		if m.getSelectedText() != "foo bar" || m.CursorCol != 6 {
+			t.Fatalf("2nd SelectWordRight = (%q, col=%d), want (\"foo bar\", col=6)", m.getSelectedText(), m.CursorCol)
+		}
+
+		u, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlShiftRight})
+		m = u.(Model)
+		if m.getSelectedText() != "foo bar baz" || m.CursorCol != 10 {
+			t.Fatalf("3rd SelectWordRight = (%q, col=%d), want (\"foo bar baz\", col=10)", m.getSelectedText(), m.CursorCol)
 		}
 	})
 }

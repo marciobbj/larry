@@ -23,8 +23,8 @@ func TestSelectNextOccurrenceWrapAroundAndEditAllWithUndoRedo(t *testing.T) {
 	m.CursorRow = 1
 	m.CursorCol = 4 // start of first "foo" on line 1
 
-	// Select "foo" manually with Shift+Right (normal word selection workflow)
-	for i := 0; i < 3; i++ {
+	// Select "foo" manually with Shift+Right (inclusive: 2 steps land on last 'o')
+	for i := 0; i < 2; i++ {
 		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
 		m = updated.(Model)
 	}
@@ -149,18 +149,35 @@ func TestBackwardShiftLeftSelectionWrapsOnSameLineAndAvoidsOverlap(t *testing.T)
 		t.Fatalf("line after edit = %q, want %q", m.Lines[0], "omega beta omega")
 	}
 
-	// Overlap guard: manually selecting "aa" at col 1..3 in "aaa" must not select overlapping col 0..2
+	// Overlap guard: manually selecting "aa" at col 1..2 (inclusive) in "aaa" must not select overlapping col 0..1
 	mo := InitialModel("overlap.txt", []string{"aaa"}, config.DefaultConfig())
 	mo.CursorRow = 0
 	mo.CursorCol = 1
-	for i := 0; i < 2; i++ {
-		u, _ := mo.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
-		mo = u.(Model)
-	}
-	u, _ := mo.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	u, _ := mo.Update(tea.KeyMsg{Type: tea.KeyShiftRight})
+	mo = u.(Model)
+	u, _ = mo.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
 	mo = u.(Model)
 	if len(mo.allCursors()) != 1 {
 		t.Fatalf("expected overlap guard to keep 1 cursor, got %d", len(mo.allCursors()))
+	}
+
+	// Single-character word occurrence selection ("x") works cleanly under inclusive bounds
+	mx := InitialModel("single.go", []string{"x = x + 1"}, config.DefaultConfig())
+	mx.CursorRow, mx.CursorCol = 0, 0
+	u, _ = mx.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	mx = u.(Model)
+	if !mx.selecting || mx.getSelectedText() != "x" {
+		t.Fatalf("1st Ctrl+K on single-char word = (selecting=%v, text=%q), want (true, \"x\")", mx.selecting, mx.getSelectedText())
+	}
+	u, _ = mx.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	mx = u.(Model)
+	if len(mx.allCursors()) != 2 {
+		t.Fatalf("2nd Ctrl+K on single-char word: expected 2 cursors, got %d", len(mx.allCursors()))
+	}
+	u, _ = mx.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	mx = u.(Model)
+	if mx.Lines[0] != "y = y + 1" {
+		t.Fatalf("single-char multi-cursor replace = %q, want %q", mx.Lines[0], "y = y + 1")
 	}
 }
 
