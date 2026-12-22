@@ -96,3 +96,70 @@ func TestToggleWordWrapCommandAndAlignedContinuationGutter(t *testing.T) {
 		t.Fatalf("statusMsg = %q, want %q", m.statusMsg, "Word wrap: OFF")
 	}
 }
+
+func TestWordWrapVerticalNavigationWithArrowsAndViewport(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.WordWrap = true
+	cfg.LineNumbers = true
+
+	// Width=27 -> gutter=6, leftBorder=1 -> editorTextWidth = 20
+	longLine := "0123456789abcdefghijABCDEFGHIJtail"
+	m := InitialModel("wrap.txt", []string{longLine, "second line"}, cfg)
+	m.Width = 27
+	m.Height = 10
+	if gotW := m.editorTextWidth(); gotW != 20 {
+		t.Fatalf("editorTextWidth() = %d, want 20", gotW)
+	}
+
+	m.CursorRow, m.CursorCol = 0, 2
+
+	// 1st Down moves into wrapped visual row 1 of logical line 0 (col 22)
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = u.(Model)
+	if m.CursorRow != 0 || m.CursorCol != 22 {
+		t.Fatalf("1st Down in wrapped line = (%d,%d), want (0,22)", m.CursorRow, m.CursorCol)
+	}
+
+	// Verify getCursorVisualOffset at exact chunk boundary (col 20) reports visual line 1
+	m.CursorCol = 20
+	if off := m.getCursorVisualOffset(20); off != 1 {
+		t.Fatalf("getCursorVisualOffset(col=20) = %d, want 1", off)
+	}
+	m.CursorCol = 22
+
+	// 2nd Down moves from last visual row of line 0 into logical line 1 (col 2)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = u.(Model)
+	if m.CursorRow != 1 || m.CursorCol != 2 {
+		t.Fatalf("2nd Down into line 1 = (%d,%d), want (1,2)", m.CursorRow, m.CursorCol)
+	}
+
+	// Up returns to last visual row of line 0 (col 22), then visual row 0 (col 2)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m = u.(Model)
+	if m.CursorRow != 0 || m.CursorCol != 22 {
+		t.Fatalf("1st Up into wrapped line 0 = (%d,%d), want (0,22)", m.CursorRow, m.CursorCol)
+	}
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m = u.(Model)
+	if m.CursorRow != 0 || m.CursorCol != 2 {
+		t.Fatalf("2nd Up to top visual row = (%d,%d), want (0,2)", m.CursorRow, m.CursorCol)
+	}
+
+	// Shift+Down selects vertically across wrapped chunks within the same logical line
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftDown})
+	m = u.(Model)
+	if !m.selecting || m.CursorRow != 0 || m.CursorCol != 22 {
+		t.Fatalf("Shift+Down in wrapped line = (selecting=%v, %d,%d), want (true, 0,22)", m.selecting, m.CursorRow, m.CursorCol)
+	}
+
+	// With WordWrap OFF, Down jumps straight to logical line 1
+	m.Config.WordWrap = false
+	m.selecting = false
+	m.CursorRow, m.CursorCol = 0, 2
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = u.(Model)
+	if m.CursorRow != 1 || m.CursorCol != 2 {
+		t.Fatalf("Down with WordWrap OFF = (%d,%d), want (1,2)", m.CursorRow, m.CursorCol)
+	}
+}

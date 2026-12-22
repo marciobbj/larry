@@ -207,32 +207,53 @@ func (m Model) getCursorVisualOffset(textWidth int) int {
 	if len(m.Lines) == 0 {
 		return 0
 	}
+	row := clampInt(m.CursorRow, 0, len(m.Lines)-1)
+	chunkIdx, _, _ := wrappedChunkForCol(m.Lines[row], m.CursorCol, textWidth, m.Config.TabWidth)
+	return chunkIdx
+}
 
-	row := m.CursorRow
-	if row < 0 {
-		row = 0
+func (m Model) moveCursorUpFrom(lines []string, row, col int) (int, int) {
+	if m.Config.WordWrap {
+		return MoveVisualLineUp(lines, row, col, m.editorTextWidth(), m.Config.TabWidth)
 	}
-	if row >= len(m.Lines) {
-		row = len(m.Lines) - 1
+	if row > 0 {
+		row--
+		col = clampInt(col, 0, lineRuneLen(lines, row))
 	}
+	return row, col
+}
 
-	line := []rune(m.Lines[row])
-	tabWidth := m.Config.TabWidth
-	if tabWidth < 1 {
-		tabWidth = 4
+func (m Model) moveCursorDownFrom(lines []string, row, col int) (int, int) {
+	if m.Config.WordWrap {
+		return MoveVisualLineDown(lines, row, col, m.editorTextWidth(), m.Config.TabWidth)
 	}
-	currentLineVisualLine := 0
-	visualWidth := 0
-	for i := 0; i < m.CursorCol && i < len(line); i++ {
-		charWidth := displayRuneWidth(line[i], tabWidth)
-		if visualWidth > 0 && visualWidth+charWidth > textWidth {
-			currentLineVisualLine++
-			visualWidth = charWidth
-		} else {
-			visualWidth += charWidth
+	if row < len(lines)-1 {
+		row++
+		col = clampInt(col, 0, lineRuneLen(lines, row))
+	}
+	return row, col
+}
+
+func (m Model) jumpLinesUpFrom(lines []string, row, col int) (int, int) {
+	if m.Config.WordWrap {
+		tw, tabW := m.editorTextWidth(), m.Config.TabWidth
+		for i := 0; i < JumpLineCount; i++ {
+			row, col = MoveVisualLineUp(lines, row, col, tw, tabW)
 		}
+		return row, col
 	}
-	return currentLineVisualLine
+	return JumpLinesUp(lines, row, col)
+}
+
+func (m Model) jumpLinesDownFrom(lines []string, row, col int) (int, int) {
+	if m.Config.WordWrap {
+		tw, tabW := m.editorTextWidth(), m.Config.TabWidth
+		for i := 0; i < JumpLineCount; i++ {
+			row, col = MoveVisualLineDown(lines, row, col, tw, tabW)
+		}
+		return row, col
+	}
+	return JumpLinesDown(lines, row, col)
 }
 
 func (m Model) sidebarWidth() int {
