@@ -38,6 +38,24 @@ type RepoStatus struct {
 	Branch       string
 	FileStatuses map[string]FileStatus // clean abs path -> status
 	DirtyDirs    map[string]bool       // clean abs dir path -> has changed descendants
+	DirStatuses  map[string]FileStatus // clean abs dir path -> highest-priority descendant status
+}
+
+func fileStatusPriority(st FileStatus) int {
+	switch st {
+	case StatusConflict:
+		return 5
+	case StatusDeleted:
+		return 4
+	case StatusModified, StatusRenamed:
+		return 3
+	case StatusAdded:
+		return 2
+	case StatusUntracked:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // FileBase stores the HEAD baseline of a file for fast live diffing in memory.
@@ -81,6 +99,7 @@ func GetRepoStatus(dir string) RepoStatus {
 
 	statuses := make(map[string]FileStatus)
 	dirtyDirs := make(map[string]bool)
+	dirStatuses := make(map[string]FileStatus)
 
 	porcelain, err := runGit(repoRoot, "status", "--porcelain=v1", "-uall", "--no-renames")
 	if err == nil {
@@ -104,13 +123,16 @@ func GetRepoStatus(dir string) RepoStatus {
 			absPath := filepath.Clean(filepath.Join(repoRoot, filepath.FromSlash(relPath)))
 			statuses[absPath] = st
 
-			// Mark ancestor directories up to repoRoot as having git changes.
+			// Mark ancestor directories up to repoRoot with highest-priority git status.
 			curr := filepath.Dir(absPath)
 			for {
 				if !strings.HasPrefix(curr, repoRoot) {
 					break
 				}
 				dirtyDirs[curr] = true
+				if fileStatusPriority(st) > fileStatusPriority(dirStatuses[curr]) {
+					dirStatuses[curr] = st
+				}
 				if curr == repoRoot {
 					break
 				}
@@ -129,6 +151,7 @@ func GetRepoStatus(dir string) RepoStatus {
 		Branch:       branch,
 		FileStatuses: statuses,
 		DirtyDirs:    dirtyDirs,
+		DirStatuses:  dirStatuses,
 	}
 }
 

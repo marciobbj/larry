@@ -123,3 +123,106 @@ func TestNonGitDirectoryReturnsCleanEmptyStatus(t *testing.T) {
 		t.Fatalf("expected nil changes outside git repo, got %+v", changes)
 	}
 }
+
+func TestGetRepoStatusDirStatusesAggregationAndPriority(t *testing.T) {
+	repo := initTestRepo(t)
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	cleanDir := filepath.Join(repo, "clean")
+	untrackedDir := filepath.Join(repo, "untracked_dir")
+	addedDir := filepath.Join(repo, "added_dir")
+	mixedDir := filepath.Join(repo, "mixed_dir")
+	mixedSubDir := filepath.Join(mixedDir, "sub")
+	nestedA := filepath.Join(repo, "nested", "a")
+	nestedB := filepath.Join(nestedA, "b")
+
+	for _, d := range []string{cleanDir, untrackedDir, addedDir, mixedSubDir, nestedB} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(cleanDir, "ok.txt"), []byte("clean\n"), 0644); err != nil {
+		t.Fatalf("write clean: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(mixedDir, "tracked.go"), []byte("package mixed\n"), 0644); err != nil {
+		t.Fatalf("write mixed tracked: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedB, "mod.go"), []byte("package b\n"), 0644); err != nil {
+		t.Fatalf("write nested tracked: %v", err)
+	}
+
+	runGit("add", "clean/ok.txt", "mixed_dir/tracked.go", "nested/a/b/mod.go")
+	runGit("commit", "-m", "initial")
+
+	// Untracked-only directory
+	if err := os.WriteFile(filepath.Join(untrackedDir, "new.txt"), []byte("new\n"), 0644); err != nil {
+		t.Fatalf("write untracked: %v", err)
+	}
+	// Staged added directory
+	if err := os.WriteFile(filepath.Join(addedDir, "staged.go"), []byte("package added\n"), 0644); err != nil {
+		t.Fatalf("write staged: %v", err)
+	}
+	runGit("add", "added_dir/staged.go")
+	// Mixed directory: modified tracked file + untracked file in subdir
+	if err := os.WriteFile(filepath.Join(mixedDir, "tracked.go"), []byte("package mixed // edited\n"), 0644); err != nil {
+		t.Fatalf("rewrite mixed tracked: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(mixedSubDir, "extra.txt"), []byte("extra\n"), 0644); err != nil {
+		t.Fatalf("write mixed untracked: %v", err)
+	}
+	// Deeply nested modified file
+	if err := os.WriteFile(filepath.Join(nestedB, "mod.go"), []byte("package b // edited\n"), 0644); err != nil {
+		t.Fatalf("rewrite nested tracked: %v", err)
+	}
+
+	status := GetRepoStatus(repo)
+	if !status.InRepo {
+		t.Fatal("expected InRepo=true")
+	}
+
+	if got := status.DirStatuses[cleanDir]; got != StatusNone {
+		t.Fatalf("clean dir status = %q, want empty", got)
+	}
+	if status.DirtyDirs[cleanDir] {
+		t.Fatal("expected clean dir not to be in DirtyDirs")
+	}
+	if got := status.DirStatuses[untrackedDir]; got != StatusUntracked {
+		t.Fatalf("untracked dir status = %q, want %q", got, StatusUntracked)
+	}
+	if got := status.DirStatuses[addedDir]; got != StatusAdded {
+		t.Fatalf("added dir status = %q, want %q", got, StatusAdded)
+	}
+	if got := status.DirStatuses[mixedSubDir]; got != StatusUntracked {
+		t.Fatalf("mixed/sub dir status = %q, want %q", got, StatusUntracked)
+	}
+	if got := status.DirStatuses[mixedDir]; got != StatusModified {
+		t.Fatalf("mixed dir status = %q, want %q (modified should outrank untracked)", got, StatusModified)
+	}
+	for _, dir := range []string{filepath.Join(repo, "nested"), nestedA, nestedB} {
+		if got := status.DirStatuses[dir]; got != StatusModified {
+			t.Fatalf("ancestor dir %s status = %q, want %q", dir, got, StatusModified)
+		}
+		if !status.DirtyDirs[dir] {
+			t.Fatalf("expected ancestor dir %s to be marked dirty", dir)
+		}
+	}
+
+	// Verify priority ordering explicitly.
+	if !(fileStatusPriority(StatusConflict) > fileStatusPriority(StatusDeleted) &&
+		fileStatusPriority(StatusDeleted) > fileStatusPriority(StatusModified) &&
+		fileStatusPriority(StatusModified) == fileStatusPriority(StatusRenamed) &&
+		fileStatusPriority(StatusModified) > fileStatusPriority(StatusAdded) &&
+		fileStatusPriority(StatusAdded) > fileStatusPriority(StatusUntracked) &&
+		fileStatusPriority(StatusUntracked) > fileStatusPriority(StatusNone)) {
+		t.Fatal("unexpected fileStatusPriority ordering")
+	}
+}

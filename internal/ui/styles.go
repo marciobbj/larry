@@ -77,6 +77,15 @@ var (
 	gitUntrackedStyle lipgloss.Style
 	gitDirDirtyStyle  lipgloss.Style
 
+	treeGitModifiedStyle     lipgloss.Style
+	treeGitAddedStyle        lipgloss.Style
+	treeGitUntrackedStyle    lipgloss.Style
+	treeGitDeletedStyle      lipgloss.Style
+	treeDirGitModifiedStyle  lipgloss.Style
+	treeDirGitAddedStyle     lipgloss.Style
+	treeDirGitUntrackedStyle lipgloss.Style
+	treeDirGitDeletedStyle   lipgloss.Style
+
 	diagErrorStyle          lipgloss.Style
 	diagWarnStyle           lipgloss.Style
 	diagInfoStyle           lipgloss.Style
@@ -236,6 +245,15 @@ func initStyles() {
 	gitDeletedStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Red).Bold(true))
 	gitUntrackedStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Cyan).Bold(true))
 	gitDirDirtyStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Yellow))
+
+	treeGitModifiedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Yellow))
+	treeGitAddedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Green))
+	treeGitUntrackedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Cyan))
+	treeGitDeletedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Red))
+	treeDirGitModifiedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Yellow).Bold(true))
+	treeDirGitAddedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Green).Bold(true))
+	treeDirGitUntrackedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Cyan).Bold(true))
+	treeDirGitDeletedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Red).Bold(true))
 
 	diagErrorStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Red).Bold(true))
 	diagWarnStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Yellow).Bold(true))
