@@ -495,6 +495,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 			m = m.multiInsertText(text)
 			return m, nil
 		}
+		if msg.Type == tea.KeyRunes && len(msg.Runes) == 1 {
+			if dedented, ok := m.tryAutoDedentClosingChar(msg.Runes[0]); ok {
+				return dedented, nil
+			}
+		}
 		if m.selecting {
 			text := m.getSelectedText()
 			sr, sc, _, _ := m.primaryCursor().selectionRange(m.Lines)
@@ -628,14 +633,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 			for i := startRow; i <= endRow; i++ {
 				line := m.Lines[i]
 				spacesToRemove := 0
-				for j, r := range line {
-					if j >= m.Config.TabWidth {
-						break
-					}
-					if r == ' ' {
-						spacesToRemove++
-					} else {
-						break
+				if strings.HasPrefix(line, "\t") {
+					spacesToRemove = 1
+				} else {
+					for j, r := range line {
+						if j >= m.Config.TabWidth {
+							break
+						}
+						if r == ' ' {
+							spacesToRemove++
+						} else {
+							break
+						}
 					}
 				}
 
@@ -662,14 +671,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		if m.CursorRow >= 0 && m.CursorRow < len(m.Lines) {
 			line := m.Lines[m.CursorRow]
 			spacesToRemove := 0
-			for i, r := range line {
-				if i >= m.Config.TabWidth {
-					break
-				}
-				if r == ' ' {
-					spacesToRemove++
-				} else {
-					break
+			if strings.HasPrefix(line, "\t") {
+				spacesToRemove = 1
+			} else {
+				for i, r := range line {
+					if i >= m.Config.TabWidth {
+						break
+					}
+					if r == ' ' {
+						spacesToRemove++
+					} else {
+						break
+					}
 				}
 			}
 
@@ -687,35 +700,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m, nil
 
 	case msg.Type == tea.KeyEnter:
-		if m.hasMultiCursor() {
-			m = m.multiInsertText("\n")
-			return m, nil
-		}
-		if m.selecting {
-			text := m.getSelectedText()
-			sr, sc, _, _ := m.primaryCursor().selectionRange(m.Lines)
-			m.pushUndo(EditOp{Type: OpDelete, Row: sr, Col: sc, Text: text})
-			m = m.deleteSelectedText()
-		}
-
-		m.markModified()
-		m.pushUndo(EditOp{Type: OpInsert, Row: m.CursorRow, Col: m.CursorCol, Text: "\n"})
-
-		if m.CursorRow >= 0 && m.CursorRow < len(m.Lines) {
-			line := []rune(m.Lines[m.CursorRow])
-			prefix := line[:m.CursorCol]
-			suffix := line[m.CursorCol:]
-
-			m.Lines[m.CursorRow] = string(prefix)
-			newLines := make([]string, 0, len(m.Lines)+1)
-			newLines = append(newLines, m.Lines[:m.CursorRow+1]...)
-			newLines = append(newLines, string(suffix))
-			newLines = append(newLines, m.Lines[m.CursorRow+1:]...)
-			m.Lines = newLines
-
-			m.CursorRow++
-			m.CursorCol = 0
-		}
+		m = m.handleSmartEnter()
+		return m, nil
 	}
 
 	return m, cmd
