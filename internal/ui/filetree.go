@@ -43,10 +43,11 @@ type FileTreeModel struct {
 	Focused      bool
 	ShowHidden   bool
 	ActiveFile   string
-	GitBranch    string
-	gitStatuses  map[string]git.FileStatus
-	gitDirtyDirs map[string]bool
-	expanded     map[string]bool
+	GitBranch      string
+	gitStatuses    map[string]git.FileStatus
+	gitDirtyDirs   map[string]bool
+	gitDirStatuses map[string]git.FileStatus
+	expanded       map[string]bool
 }
 
 // NewFileTreeModel creates a new lateral file tree rooted at rootPath.
@@ -502,22 +503,45 @@ func (ft *FileTreeModel) RefreshGitStatus() {
 		ft.GitBranch = ""
 		ft.gitStatuses = nil
 		ft.gitDirtyDirs = nil
+		ft.gitDirStatuses = nil
 		return
 	}
 	ft.GitBranch = status.Branch
 	ft.gitStatuses = status.FileStatuses
 	ft.gitDirtyDirs = status.DirtyDirs
+	ft.gitDirStatuses = status.DirStatuses
+}
+
+func (ft FileTreeModel) nodeGitStatus(node TreeNode) git.FileStatus {
+	clean := filepath.Clean(node.Path)
+	if node.IsDir {
+		if st := ft.gitDirStatuses[clean]; st != git.StatusNone {
+			return st
+		}
+		if ft.gitDirtyDirs[clean] {
+			return git.StatusModified
+		}
+		return git.StatusNone
+	}
+	return ft.gitStatuses[clean]
 }
 
 func (ft FileTreeModel) nodeGitBadge(node TreeNode) (string, lipgloss.Style) {
-	clean := filepath.Clean(node.Path)
+	st := ft.nodeGitStatus(node)
 	if node.IsDir {
-		if ft.gitDirtyDirs[clean] {
-			return "•", gitDirDirtyStyle
+		switch st {
+		case git.StatusModified, git.StatusRenamed:
+			return "•", gitModifiedStyle
+		case git.StatusAdded:
+			return "•", gitAddedStyle
+		case git.StatusUntracked:
+			return "?", gitUntrackedStyle
+		case git.StatusDeleted, git.StatusConflict:
+			return "•", gitDeletedStyle
+		default:
+			return "", lipgloss.Style{}
 		}
-		return "", lipgloss.Style{}
 	}
-	st := ft.gitStatuses[clean]
 	switch st {
 	case git.StatusModified, git.StatusRenamed:
 		return string(st), gitModifiedStyle
@@ -530,6 +554,56 @@ func (ft FileTreeModel) nodeGitBadge(node TreeNode) (string, lipgloss.Style) {
 	default:
 		return "", lipgloss.Style{}
 	}
+}
+
+func gitStatusColor(st git.FileStatus) (lipgloss.Color, bool) {
+	p := activePalette
+	switch st {
+	case git.StatusModified, git.StatusRenamed:
+		return p.Yellow, true
+	case git.StatusAdded:
+		return p.Green, true
+	case git.StatusUntracked:
+		return p.Cyan, true
+	case git.StatusDeleted, git.StatusConflict:
+		return p.Red, true
+	default:
+		return "", false
+	}
+}
+
+func treeGitNameStyle(node TreeNode, st git.FileStatus, isActive bool) (lipgloss.Style, bool) {
+	if node.IsDir {
+		switch st {
+		case git.StatusModified, git.StatusRenamed:
+			return treeDirGitModifiedStyle, true
+		case git.StatusAdded:
+			return treeDirGitAddedStyle, true
+		case git.StatusUntracked:
+			return treeDirGitUntrackedStyle, true
+		case git.StatusDeleted, git.StatusConflict:
+			return treeDirGitDeletedStyle, true
+		default:
+			return lipgloss.Style{}, false
+		}
+	}
+	var base lipgloss.Style
+	switch st {
+	case git.StatusModified, git.StatusRenamed:
+		base = treeGitModifiedStyle
+	case git.StatusAdded:
+		base = treeGitAddedStyle
+	case git.StatusUntracked:
+		base = treeGitUntrackedStyle
+	case git.StatusDeleted, git.StatusConflict:
+		base = treeGitDeletedStyle
+	default:
+		return lipgloss.Style{}, false
+	}
+	if isActive {
+		base = base.Bold(true)
+	}
+	return base, true
 }
 
 func (ft FileTreeModel) renderNodeLine(node TreeNode, isSelected bool, width int) string {
@@ -559,24 +633,77 @@ func (ft FileTreeModel) renderNodeLine(node TreeNode, isSelected bool, width int
 		name += "@"
 	}
 
+	gitSt := ft.nodeGitStatus(node)
 	badge, badgeStyle := ft.nodeGitBadge(node)
 	badgeReserved := 0
 	if badge != "" && width >= 12 {
 		badgeReserved = 3 // " " + badge + " "
 	}
 
-	// When cursor is on this row, render a cohesive full-row highlight (keeping git badge right-aligned).
+	// When cursor is on this row:
+	// - Focused: high-contrast full-row Accent highlight.
+	// - Unfocused: subtle Surface highlight while preserving Git status colors on name and badge.
 	if isSelected {
-		rowStyle := treeCursorUnfocusedStyle
 		if ft.Focused {
-			rowStyle = treeCursorFocusedStyle
+			if badgeReserved > 0 {
+				left := padOrTruncate(guideRaw+icon+name, width-badgeReserved)
+				return treeCursorFocusedStyle.Render(left + " " + badge + " ")
+			}
+			full := padOrTruncate(guideRaw+icon+name, width)
+			return treeCursorFocusedStyle.Render(full)
+		}
+
+		bg := activePalette.Surface
+		rowBg := lipgloss.NewStyle().Background(bg)
+		guideW := runewidth.StringWidth(guideRaw)
+		iconW := runewidth.StringWidth(icon)
+		availNameW := width - guideW - iconW - badgeReserved
+		if availNameW <= 0 {
+			return treeCursorUnfocusedStyle.Render(padOrTruncate(guideRaw+icon+name, width))
+		}
+
+		truncatedName := truncateDisplay(name, availNameW)
+		usedW := guideW + iconW + runewidth.StringWidth(truncatedName)
+		trailingPad := ""
+		if usedW < width-badgeReserved {
+			trailingPad = strings.Repeat(" ", width-badgeReserved-usedW)
+		}
+
+		iconSt := rowBg.Foreground(activePalette.SubtleFg)
+		nameSt := rowBg.Foreground(activePalette.SubtleFg)
+		if node.IsDir {
+			iconSt = rowBg.Foreground(activePalette.Blue).Bold(true)
+			nameSt = rowBg.Foreground(activePalette.Blue).Bold(true)
+		} else if isActive {
+			iconSt = rowBg.Foreground(activePalette.Green).Bold(true)
+			nameSt = rowBg.Foreground(activePalette.Green).Bold(true)
+		}
+		if gitFg, ok := gitStatusColor(gitSt); ok {
+			nameSt = rowBg.Foreground(gitFg)
+			if node.IsDir || isActive {
+				nameSt = nameSt.Bold(true)
+			}
+		}
+
+		var b strings.Builder
+		sp := rowBg.Render(" ")
+		if node.Depth > 0 {
+			b.WriteString(sp)
+			b.WriteString(rowBg.Foreground(activePalette.Border).Render(strings.Repeat("│ ", node.Depth)))
+		} else {
+			b.WriteString(sp)
+		}
+		b.WriteString(iconSt.Render(icon))
+		b.WriteString(nameSt.Render(truncatedName))
+		if trailingPad != "" {
+			b.WriteString(rowBg.Render(trailingPad))
 		}
 		if badgeReserved > 0 {
-			left := padOrTruncate(guideRaw+icon+name, width-badgeReserved)
-			return rowStyle.Render(left + " " + badge + " ")
+			b.WriteString(sp)
+			b.WriteString(badgeStyle.Background(bg).Render(badge))
+			b.WriteString(sp)
 		}
-		full := padOrTruncate(guideRaw+icon+name, width)
-		return rowStyle.Render(full)
+		return b.String()
 	}
 
 	// Unselected row with per-part syntax/tree styling.
@@ -600,17 +727,34 @@ func (ft FileTreeModel) renderNodeLine(node TreeNode, isSelected bool, width int
 	var iconStyle lipgloss.Style
 	switch {
 	case node.IsDir:
-		nameStyle = treeDirStyle
 		iconStyle = treeDirStyle
+		if gs, ok := treeGitNameStyle(node, gitSt, false); ok {
+			nameStyle = gs
+		} else {
+			nameStyle = treeDirStyle
+		}
 	case isActive:
-		nameStyle = treeActiveFileStyle
 		iconStyle = treeActiveFileStyle
+		if gs, ok := treeGitNameStyle(node, gitSt, true); ok {
+			nameStyle = gs
+		} else {
+			nameStyle = treeActiveFileStyle
+		}
 	case node.IsSymlink:
-		nameStyle = treeSymlinkStyle
 		iconStyle = treeSymlinkStyle
+		if gs, ok := treeGitNameStyle(node, gitSt, false); ok {
+			nameStyle = gs
+		} else {
+			nameStyle = treeSymlinkStyle
+		}
 	default:
-		nameStyle = treeFileStyle
-		iconStyle = treeFileStyle
+		if gs, ok := treeGitNameStyle(node, gitSt, false); ok {
+			nameStyle = gs
+			iconStyle = gs
+		} else {
+			nameStyle = treeFileStyle
+			iconStyle = treeFileStyle
+		}
 	}
 
 	var b strings.Builder
