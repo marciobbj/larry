@@ -82,3 +82,28 @@ func TestPluginsDir_DefaultLocation(t *testing.T) {
 		t.Fatalf("expected .../larry/plugins, got %q", dir)
 	}
 }
+
+func TestConfig_AutoIndentAndIndentGuidesDefaultsAndOverrides(t *testing.T) {
+	def := DefaultConfig()
+	if !def.UseAutoIndent() {
+		t.Fatal("expected UseAutoIndent() to default to true")
+	}
+	if !def.ShowIndentGuides() {
+		t.Fatal("expected ShowIndentGuides() to default to true")
+	}
+
+	tmp := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(tmp, []byte(`{"auto_indent": false, "indent_guides": false}`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := LoadConfig(tmp)
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.UseAutoIndent() {
+		t.Fatal("expected UseAutoIndent()=false when explicitly disabled")
+	}
+	if cfg.ShowIndentGuides() {
+		t.Fatal("expected ShowIndentGuides()=false when explicitly disabled")
+	}
+}

@@ -95,7 +95,15 @@ func main() {
 	ui.EnableTerminalBackgroundSync(os.Stdout)
 	defer ui.ResetTerminalBackground()
 
-	p := tea.NewProgram(m, tea.WithAltScreen()) // Use alternate screen for clean TUI
+	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	if cfg.UseNativeCursor() {
+		if nativeOut := ui.EnableNativeCursorSync(os.Stdout); nativeOut != nil {
+			defer ui.DisableNativeCursorSync()
+			opts = append(opts, tea.WithOutput(nativeOut))
+		}
+	}
+
+	p := tea.NewProgram(m, opts...) // Use alternate screen for clean TUI
 
 	// Run the program and handle any errors
 	if _, err := p.Run(); err != nil {

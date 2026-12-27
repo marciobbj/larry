@@ -29,13 +29,46 @@ func (p PluginsConfig) IsDisabled(name string) bool {
 }
 
 type Config struct {
-	Theme       string        `json:"theme"`
-	TabWidth    int           `json:"tab_width"`
-	LineNumbers bool          `json:"line_numbers"`
-	WordWrap    bool          `json:"word_wrap"`
-	LeaderKey   string        `json:"leader_key"`
-	Plugins     PluginsConfig `json:"plugins,omitempty"`
-	ConfigPath  string        `json:"-"`
+	Theme        string        `json:"theme"`
+	TabWidth     int           `json:"tab_width"`
+	LineNumbers  bool          `json:"line_numbers"`
+	WordWrap     bool          `json:"word_wrap"`
+	LeaderKey    string        `json:"leader_key"`
+	NativeCursor *bool         `json:"native_cursor,omitempty"`
+	AutoIndent   *bool         `json:"auto_indent,omitempty"`
+	IndentGuides *bool         `json:"indent_guides,omitempty"`
+	Plugins      PluginsConfig `json:"plugins,omitempty"`
+	ConfigPath   string        `json:"-"`
+}
+
+// UseNativeCursor reports whether Larry should position the terminal's real
+// hardware cursor (enabling native terminal cursor shaders/trails, shape, and
+// blink). Defaults to true when omitted from config.json.
+func (c Config) UseNativeCursor() bool {
+	if c.NativeCursor == nil {
+		return true
+	}
+	return *c.NativeCursor
+}
+
+// UseAutoIndent reports whether pressing Enter preserves and advances code
+// indentation (and auto-dedents closing delimiters). Defaults to true when
+// omitted from config.json.
+func (c Config) UseAutoIndent() bool {
+	if c.AutoIndent == nil {
+		return true
+	}
+	return *c.AutoIndent
+}
+
+// ShowIndentGuides reports whether subtle indentation dots are rendered in
+// leading whitespace to visualize indentation levels. Defaults to true when
+// omitted from config.json.
+func (c Config) ShowIndentGuides() bool {
+	if c.IndentGuides == nil {
+		return true
+	}
+	return *c.IndentGuides
 }
 
 // PluginsDir returns the fixed, cross-platform directory where Larry discovers Lua plugins:

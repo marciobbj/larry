@@ -38,9 +38,10 @@ var (
 	styleSelected   lipgloss.Style
 	styleOccurrence lipgloss.Style
 	styleSearch     lipgloss.Style
-	styleFile     lipgloss.Style
-	styleDir      lipgloss.Style
-	lineNumStyle  lipgloss.Style
+	styleFile        lipgloss.Style
+	styleDir         lipgloss.Style
+	lineNumStyle     lipgloss.Style
+	indentGuideStyle lipgloss.Style
 
 	borderStyle    lipgloss.Style
 	statusBarStyle lipgloss.Style
@@ -76,6 +77,15 @@ var (
 	gitDeletedStyle   lipgloss.Style
 	gitUntrackedStyle lipgloss.Style
 	gitDirDirtyStyle  lipgloss.Style
+
+	treeGitModifiedStyle     lipgloss.Style
+	treeGitAddedStyle        lipgloss.Style
+	treeGitUntrackedStyle    lipgloss.Style
+	treeGitDeletedStyle      lipgloss.Style
+	treeDirGitModifiedStyle  lipgloss.Style
+	treeDirGitAddedStyle     lipgloss.Style
+	treeDirGitUntrackedStyle lipgloss.Style
+	treeDirGitDeletedStyle   lipgloss.Style
 
 	diagErrorStyle          lipgloss.Style
 	diagWarnStyle           lipgloss.Style
@@ -173,6 +183,7 @@ func initStyles() {
 	styleFile = lipgloss.NewStyle().Foreground(p.Foreground).Background(p.Background)
 	styleDir = lipgloss.NewStyle().Foreground(p.Blue).Bold(true).Background(p.Background)
 	lineNumStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.MutedFg))
+	indentGuideStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Border).Faint(true))
 	borderStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Border))
 	statusBarStyle = lipgloss.NewStyle().Foreground(p.Foreground).Background(p.Surface)
 
@@ -236,6 +247,15 @@ func initStyles() {
 	gitDeletedStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Red).Bold(true))
 	gitUntrackedStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Cyan).Bold(true))
 	gitDirDirtyStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Yellow))
+
+	treeGitModifiedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Yellow))
+	treeGitAddedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Green))
+	treeGitUntrackedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Cyan))
+	treeGitDeletedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Red))
+	treeDirGitModifiedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Yellow).Bold(true))
+	treeDirGitAddedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Green).Bold(true))
+	treeDirGitUntrackedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Cyan).Bold(true))
+	treeDirGitDeletedStyle = withSidebarBg(lipgloss.NewStyle().Foreground(p.Red).Bold(true))
 
 	diagErrorStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Red).Bold(true))
 	diagWarnStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Yellow).Bold(true))

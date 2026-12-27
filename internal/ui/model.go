@@ -1299,6 +1299,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) View() string {
 	if m.Quitting {
+		DisableNativeCursorSync()
 		return "Tchau!\n"
 	}
 
@@ -1310,7 +1311,9 @@ func (m Model) View() string {
 		body := m.finder.Render(innerW, innerH)
 		modal := modalStyle.Render(body)
 
-		return placeCentered(m.Width, m.Height, modal)
+		out := placeCentered(m.Width, m.Height, modal)
+		syncNativeCursorForView(false, 0, 0, out)
+		return out
 	}
 
 	if m.globalReplacing {
@@ -1346,23 +1349,33 @@ func (m Model) View() string {
 
 		modal := modalStyle.Render(strings.Join(allLines, "\n"))
 
-		return placeCentered(m.Width, m.Height, modal)
+		out := placeCentered(m.Width, m.Height, modal)
+		syncNativeCursorForView(false, 0, 0, out)
+		return out
 	}
 
 	if m.themePickerActive {
-		return m.themePicker.Render(m.Width, m.Height)
+		out := m.themePicker.Render(m.Width, m.Height)
+		syncNativeCursorForView(false, 0, 0, out)
+		return out
 	}
 
 	if m.pickerActive {
-		return m.picker.Render(m.Width, m.Height)
+		out := m.picker.Render(m.Width, m.Height)
+		syncNativeCursorForView(false, 0, 0, out)
+		return out
 	}
 
 	if m.pluginHover.Visible {
-		return m.pluginHover.Render(m.Width, m.Height)
+		out := m.pluginHover.Render(m.Width, m.Height)
+		syncNativeCursorForView(false, 0, 0, out)
+		return out
 	}
 
 	if m.showHelp {
-		return m.viewHelpMenu("")
+		out := m.viewHelpMenu("")
+		syncNativeCursorForView(false, 0, 0, out)
+		return out
 	}
 
 	status := m.renderStatusBar()
@@ -1407,7 +1420,9 @@ func (m Model) View() string {
 			if m.Config.LineNumbers {
 				s.WriteString(uiANSI.lineNum.wrap("   1 "))
 			}
-			s.WriteString(uiANSI.cursorSpace)
+			if !m.useNativePrimaryCursor() {
+				s.WriteString(uiANSI.cursorSpace)
+			}
 			s.WriteString("\n")
 			editorArea = s.String()
 		} else {
@@ -1458,11 +1473,21 @@ func (m Model) View() string {
 		baseView = m.overlayCompletionPopup(baseView, wsHeight, uiANSI)
 	}
 
+	var out string
 	if hasPrompt {
-		return baseView + "\n" + m.renderPromptBar() + "\n" + status
+		out = baseView + "\n" + m.renderPromptBar() + "\n" + status
+	} else {
+		out = baseView + "\n" + status
 	}
 
-	return baseView + "\n" + status
+	if m.Config.UseNativeCursor() {
+		cupRow, cupCol, visible := m.primaryCursorTerminalPos(wsHeight, hasPrompt)
+		syncNativeCursorForView(visible, cupRow, cupCol, out)
+	} else {
+		syncNativeCursorForView(false, 0, 0, out)
+	}
+
+	return out
 }
 
 func (m *Model) renderPromptBar() string {

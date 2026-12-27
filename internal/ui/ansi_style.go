@@ -52,6 +52,7 @@ type compiledUIANSI struct {
 	diagError      ansiStyle
 	diagWarn       ansiStyle
 	lineNum        ansiStyle
+	indentGuide    ansiStyle
 	borderStr      string
 	cursorSpace    string
 	eolClear       string
@@ -129,6 +130,7 @@ func getCompiledUIANSI() compiledUIANSI {
 		diagError:      compileANSIStyle(diagErrorUnderlineStyle),
 		diagWarn:       compileANSIStyle(diagWarnUnderlineStyle),
 		lineNum:        lineNumANSI,
+		indentGuide:    compileANSIStyle(indentGuideStyle),
 		borderStr:      borderStyle.Render("│"),
 		cursorSpace:    cursorANSI.wrap(" "),
 		eolClear:       eolClear,
@@ -229,6 +231,32 @@ func (w *lineRunWriter) writeSpaces(count int, st ansiStyle, isCursorStart bool,
 	}
 	w.setStyle(st)
 	for i := 0; i < count; i++ {
+		w.s.WriteByte(' ')
+	}
+}
+
+func (w *lineRunWriter) writeIndentTab(count int, hasLeadingDot bool, st ansiStyle, isCursorStart bool, cursorANSI, defaultBg ansiStyle) {
+	if count <= 0 {
+		return
+	}
+	if !hasLeadingDot {
+		w.writeSpaces(count, st, isCursorStart, cursorANSI, defaultBg)
+		return
+	}
+	if isCursorStart {
+		w.setStyle(cursorANSI)
+		w.s.WriteString("·")
+		if count > 1 {
+			w.setStyle(defaultBg)
+			for i := 1; i < count; i++ {
+				w.s.WriteByte(' ')
+			}
+		}
+		return
+	}
+	w.setStyle(st)
+	w.s.WriteString("·")
+	for i := 1; i < count; i++ {
 		w.s.WriteByte(' ')
 	}
 }

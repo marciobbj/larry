@@ -27,14 +27,25 @@ type highlightStyleKey struct {
 }
 
 type editorRenderState struct {
-	cursors         []CursorSelection
-	cursorsByRow    map[int][]CursorSelection
-	occByRow        map[int][]colSpan
-	gitChanges      map[int]git.LineChange
-	gutterSigns     map[int]plugin.GutterSign
-	diagsByRow      map[int][]plugin.Diagnostic
-	highlightsByRow map[int][]plugin.TextHighlight
-	uiANSI          compiledUIANSI
+	cursors           []CursorSelection
+	cursorsByRow      map[int][]CursorSelection
+	hidePrimaryCursor bool
+	primaryRow        int
+	primaryCol        int
+	occByRow          map[int][]colSpan
+	gitChanges        map[int]git.LineChange
+	gutterSigns       map[int]plugin.GutterSign
+	diagsByRow        map[int][]plugin.Diagnostic
+	highlightsByRow   map[int][]plugin.TextHighlight
+	uiANSI            compiledUIANSI
+}
+
+func (m *Model) useNativePrimaryCursor() bool {
+	return m.Config.UseNativeCursor() &&
+		nativeCursorActive() &&
+		!m.showWelcome &&
+		!m.fileTree.Focused &&
+		!m.saving && !m.goToLine && !m.searching && !m.replacing
 }
 
 func newEditorRenderState(m *Model, viewStartRow, viewEndRow int) editorRenderState {
@@ -55,14 +66,17 @@ func newEditorRenderState(m *Model, viewStartRow, viewEndRow int) editorRenderSt
 		highlightsByRow = m.plugins.HighlightsByLine(absPath)
 	}
 	return editorRenderState{
-		cursors:         cursors,
-		cursorsByRow:    byRow,
-		occByRow:        m.getVisibleOccurrences(viewStartRow, viewEndRow),
-		gitChanges:      m.gitLineChanges(),
-		gutterSigns:     gutterSigns,
-		diagsByRow:      diagsByRow,
-		highlightsByRow: highlightsByRow,
-		uiANSI:          getCompiledUIANSI(),
+		cursors:           cursors,
+		cursorsByRow:      byRow,
+		hidePrimaryCursor: m.useNativePrimaryCursor(),
+		primaryRow:        m.CursorRow,
+		primaryCol:        m.CursorCol,
+		occByRow:          m.getVisibleOccurrences(viewStartRow, viewEndRow),
+		gitChanges:        m.gitLineChanges(),
+		gutterSigns:       gutterSigns,
+		diagsByRow:        diagsByRow,
+		highlightsByRow:   highlightsByRow,
+		uiANSI:            getCompiledUIANSI(),
 	}
 }
 
@@ -129,6 +143,9 @@ func (rs editorRenderState) hasCursorAt(row, col int) (isCursor bool, isSelectin
 
 func (rs *editorRenderState) hasNonSelectingCursorAtEOL(row, lineLen int) bool {
 	for _, c := range rs.cursorsByRow[row] {
+		if rs.hidePrimaryCursor && c.Row == rs.primaryRow && c.Col == rs.primaryCol {
+			continue
+		}
 		if !c.Selecting && c.Col == lineLen {
 			return true
 		}
@@ -146,7 +163,9 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 		if m.Config.LineNumbers {
 			s.WriteString(uiANSI.lineNum.wrap("   1 "))
 		}
-		s.WriteString(uiANSI.cursorSpace)
+		if !m.useNativePrimaryCursor() {
+			s.WriteString(uiANSI.cursorSpace)
+		}
 		s.WriteString("\n")
 		return s.String()
 	}
@@ -208,10 +227,15 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 	rs := newEditorRenderState(m, startLine, endLine)
 	uiANSI := rs.uiANSI
 	blankNumSpaces := strings.Repeat(" ", numDigits+1)
+	showIndentGuides := m.Config.ShowIndentGuides()
 
 	for lineNum := startLine; lineNum < len(lines) && visualLinesRendered < maxVisualLines; lineNum++ {
 		line := lines[lineNum]
 		lineRunes := []rune(line)
+		leadingWSEnd := 0
+		if showIndentGuides {
+			leadingWSEnd = leadingWhitespaceEnd(lineRunes)
+		}
 		lineVisualOffset := 0
 		skipVisualLines := 0
 		if lineNum == startLine {
@@ -251,7 +275,8 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 			drawn := 0
 			for i := startIdx; i < endIdx; i++ {
 				ch := runes[i]
-				style, isDirectCursor := m.resolveCharANSI(lineNum, i, syntaxANSI, lineHls, lineDiags, lineOccs, lineCursors, &rs)
+				isLeadingIndent := i < leadingWSEnd && (ch == ' ' || ch == '\t')
+				style, isDirectCursor := m.resolveCharANSIWithIndent(lineNum, i, isLeadingIndent, syntaxANSI, lineHls, lineDiags, lineOccs, lineCursors, &rs)
 				if ch == '\t' {
 					rem := textWidth - drawn
 					if rem <= 0 {
@@ -261,7 +286,11 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 					if tw > rem {
 						tw = rem
 					}
-					rw.writeSpaces(tw, style, isDirectCursor, uiANSI.cursor, uiANSI.canvasBg)
+					if isLeadingIndent {
+						rw.writeIndentTab(tw, true, style, isDirectCursor, uiANSI.cursor, uiANSI.canvasBg)
+					} else {
+						rw.writeSpaces(tw, style, isDirectCursor, uiANSI.cursor, uiANSI.canvasBg)
+					}
 					drawn += tw
 					continue
 				}
@@ -274,7 +303,11 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 					} else {
 						rw.setStyle(style)
 					}
-					s.WriteByte(byte(ch))
+					if isLeadingIndent && ch == ' ' {
+						s.WriteString("·")
+					} else {
+						s.WriteByte(byte(ch))
+					}
 					drawn++
 					continue
 				}
@@ -391,6 +424,7 @@ func (m *Model) viewEditorNoWrap(
 		tabWidth = 4
 	}
 
+	showIndentGuides := m.Config.ShowIndentGuides()
 	rendered := 0
 	for lineNum := startLine; lineNum < len(lines) && rendered < maxVisualLines; lineNum++ {
 		if !cfg.hideLeftBorder {
@@ -408,6 +442,10 @@ func (m *Model) viewEditorNoWrap(
 
 		line := lines[lineNum]
 		lineRunes := []rune(line)
+		leadingWSEnd := 0
+		if showIndentGuides {
+			leadingWSEnd = leadingWhitespaceEnd(lineRunes)
+		}
 		syntaxANSI := m.getANSIStylesForLine(lineNum)
 		lineHls := rs.highlightsByRow[lineNum]
 		lineDiags := rs.diagsByRow[lineNum]
@@ -438,7 +476,8 @@ func (m *Model) viewEditorNoWrap(
 				break
 			}
 
-			style, isDirectCursor := m.resolveCharANSI(lineNum, i, syntaxANSI, lineHls, lineDiags, lineOccs, lineCursors, rs)
+			isLeadingIndent := i < leadingWSEnd && (ch == ' ' || ch == '\t')
+			style, isDirectCursor := m.resolveCharANSIWithIndent(lineNum, i, isLeadingIndent, syntaxANSI, lineHls, lineDiags, lineOccs, lineCursors, rs)
 
 			if ch >= 0x20 && ch <= 0x7e {
 				if isDirectCursor {
@@ -446,7 +485,11 @@ func (m *Model) viewEditorNoWrap(
 				} else {
 					rw.setStyle(style)
 				}
-				s.WriteByte(byte(ch))
+				if isLeadingIndent && ch == ' ' {
+					s.WriteString("·")
+				} else {
+					s.WriteByte(byte(ch))
+				}
 				drawn++
 			} else if ch == '\t' {
 				visStart := visCol
@@ -464,7 +507,11 @@ func (m *Model) viewEditorNoWrap(
 					}
 					if sliceLen > 0 {
 						isCursorStart := isDirectCursor && visStart == visCol
-						rw.writeSpaces(sliceLen, style, isCursorStart, uiANSI.cursor, uiANSI.canvasBg)
+						if isLeadingIndent {
+							rw.writeIndentTab(sliceLen, visStart == visCol, style, isCursorStart, uiANSI.cursor, uiANSI.canvasBg)
+						} else {
+							rw.writeSpaces(sliceLen, style, isCursorStart, uiANSI.cursor, uiANSI.canvasBg)
+						}
 						drawn += sliceLen
 					}
 				}
@@ -624,13 +671,30 @@ func (m *Model) resolveCharANSI(
 	lineCursors []CursorSelection,
 	rs *editorRenderState,
 ) (ansiStyle, bool) {
+	return m.resolveCharANSIWithIndent(lineNum, i, false, syntaxANSI, lineHls, lineDiags, lineOccs, lineCursors, rs)
+}
+
+func (m *Model) resolveCharANSIWithIndent(
+	lineNum, i int,
+	isLeadingIndent bool,
+	syntaxANSI []ansiStyle,
+	lineHls []plugin.TextHighlight,
+	lineDiags []plugin.Diagnostic,
+	lineOccs []colSpan,
+	lineCursors []CursorSelection,
+	rs *editorRenderState,
+) (ansiStyle, bool) {
 	var style ansiStyle
 
-	if i < len(syntaxANSI) {
-		style = syntaxANSI[i]
-	}
-	if style.prefix == "" && style.suffix == "" && rs.uiANSI.paintBg {
-		style = rs.uiANSI.defaultText
+	if isLeadingIndent {
+		style = rs.uiANSI.indentGuide
+	} else {
+		if i < len(syntaxANSI) {
+			style = syntaxANSI[i]
+		}
+		if style.prefix == "" && style.suffix == "" && rs.uiANSI.paintBg {
+			style = rs.uiANSI.defaultText
+		}
 	}
 
 	if len(lineHls) > 0 {
@@ -679,6 +743,9 @@ func (m *Model) resolveCharANSI(
 
 	if len(lineCursors) > 0 {
 		for _, c := range lineCursors {
+			if rs.hidePrimaryCursor && c.Row == rs.primaryRow && c.Col == rs.primaryCol {
+				continue
+			}
 			if c.Col == i {
 				return rs.uiANSI.cursor, !c.Selecting
 			}

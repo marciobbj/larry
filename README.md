@@ -9,7 +9,7 @@
 
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-a6e3a1?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v1.5.0-c6a0f6?style=flat-square)](https://github.com/marciobbj/larry/releases)
+[![Version](https://img.shields.io/badge/Version-v1.6.0-c6a0f6?style=flat-square)](https://github.com/marciobbj/larry/releases)
 
 </div>
 
@@ -30,8 +30,10 @@ Larry sits in the sweet spot between **Nano** and **Neovim**: familiar shortcuts
 - **Syntax Highlighting**: 200+ languages via `chroma` with cached full-file tokenization for multi-line constructs (XML tags/comments, Markdown fenced code blocks, embedded HTML in Markdown, and block comments), with O(H) fallback for huge files.
 - **Multi-Cursor & Occurrence Selection (`Leader+K` / `Alt+I`)**: Selecting any word or text (e.g. with `Shift+←/→`) highlights all matching occurrences across the file and shows the live match counter (`1/N matches`) in the status bar. Press `Leader+K` (or `Alt+I`) to add a cursor to the next occurrence (wrapping around the file), `Leader+B` (or `Alt+Shift+I`) to select all occurrences, or `Alt+↑`/`Alt+↓` to add vertical cursors — then edit, delete, copy/paste, and undo/redo all cursors simultaneously (`Esc` returns to single cursor).
 - **Smart Toggle Comment (`Ctrl+/` / `Alt+/`)**: Comment or uncomment the current line, a multi-line selection (with aligned indentation and skipped blank lines), or multiple cursors at once with atomic undo/redo. Automatically detects the right comment syntax for each language (file extension, special filenames like `Dockerfile`/`Makefile`, Chroma lexer fallback, and `#!` shebangs), including block-only languages like HTML, XML, Markdown, and CSS.
+- **Smart Auto-Indent & Indent Guides**: Pressing `Enter` preserves the current indentation and automatically indents deeper after block openers (`:` in Python/YAML, `{`, `[`, `(`, HTML/XML tags, `then`/`do` in Shell/Lua/Ruby, `=>`), expands matched pairs (`{|}`, `[|]`, `(|)`) onto an indented middle line, and auto-dedents closing delimiters (`}`, `]`, `)`). Subtle theme-aware indentation dots (`·`) visualize indentation levels across spaces and tabs (toggleable via Command Palette or `config.json`).
 - **Word Wrap Toggle (`Leader+L`)**: No-wrap with smooth horizontal scrolling by default (clean consecutive line numbers with zero gaps), toggleable live to aligned word wrap anytime.
 - **Instant Markdown Preview (`Leader+U`)**: Side-by-side live rendered Markdown split view synchronized with your cursor position.
+- **Native Terminal Cursor & Shader Support**: Positions the terminal's real hardware cursor with Synchronized Output (`CSI ?2026h/l`), so terminal-native GPU cursor shaders/trails (Ghostty `custom-shader`, Kitty `cursor_trail`, WezTerm), cursor shape, blink, and IME popups work out of the box (set `"native_cursor": false` in `config.json` to use Larry's software block cursor instead).
 - **Omarchy Native Theming**: Set `"theme": "omarchy"` (automatic default on Omarchy systems) to adopt your desktop color scheme across the entire UI and syntax highlighting — with **live reload** when you switch Omarchy themes.
 
 ## Installation
@@ -200,6 +202,9 @@ Larry loads its configuration automatically from:
 | `line_numbers` | Show or hide absolute line numbers (and Git gutter signs) | `true` |
 | `word_wrap` | Wrap long lines instead of scrolling horizontally (toggle live with `Leader+L`) | `false` |
 | `leader_key` | Base modifier key for shortcuts (`ctrl` or `alt`) | `ctrl` |
+| `native_cursor` | Use the terminal's real cursor so terminal cursor shaders/trails (Ghostty, Kitty, WezTerm), shape, and blink work natively | `true` |
+| `auto_indent` | Preserve indentation on `Enter`, auto-indent after block openers (Python `:`, `{`, `[`, `(`, tags, etc.), and auto-dedent closing delimiters | `true` |
+| `indent_guides` | Render subtle theme-aware dots (`·`) in leading indentation to visualize indentation levels | `true` |
 
 ### Platform & Terminal Notes
 
