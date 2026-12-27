@@ -418,29 +418,14 @@ func (m Model) openCommandPalette() Model {
 		{ID: "builtin.save", Category: "Editor", Label: "Save File", Shortcut: leader + "+s"},
 		{ID: "builtin.toggle_comment", Category: "Editor", Label: "Toggle Line Comment", Shortcut: leader + "+/"},
 		{ID: "builtin.toggle_wrap", Category: "Editor", Label: "Toggle Word Wrap", Shortcut: leader + "+l"},
+		{ID: "builtin.toggle_auto_indent", Category: "Editor", Label: "Toggle Auto-Indent"},
+		{ID: "builtin.toggle_indent_guides", Category: "Editor", Label: "Toggle Indent Guides (Dots)"},
 		{ID: "builtin.toggle_tree", Category: "Editor", Label: "Toggle File Tree", Shortcut: leader + "+o"},
 		{ID: "builtin.finder", Category: "Search", Label: "Global Finder (Files / Grep)", Shortcut: leader + "+p"},
 		{ID: "builtin.global_replace", Category: "Search", Label: "Global Replace", Shortcut: leader + "+w"},
 		{ID: "builtin.select_next_occurrence", Category: "Multi-Cursor", Label: "Select Next Occurrence", Shortcut: leader + "+k"},
 		{ID: "builtin.select_all_occurrences", Category: "Multi-Cursor", Label: "Select All Occurrences", Shortcut: leader + "+b"},
 		{ID: "builtin.help", Category: "Editor", Label: "Keyboard Shortcuts Help", Shortcut: leader + "+h"},
-		{ID: "builtin.diagnostics_list", Category: "Diagnostics", Label: "Show File Diagnostics"},
-		{ID: "builtin.diagnostics_next", Category: "Diagnostics", Label: "Jump to Next Diagnostic"},
-		{ID: "builtin.plugins_list", Category: "Plugins", Label: "List Loaded Plugins"},
-		{ID: "builtin.plugins_reload", Category: "Plugins", Label: "Reload All Plugins"},
-		{ID: "builtin.plugins_logs", Category: "Plugins", Label: "Show Plugin Logs"},
-	}
-
-	if !m.Config.Plugins.IsDisabled("colorschemes") {
-		entries = append([]PickerEntry{
-			{
-				ID:       "builtin.colorschemes",
-				Category: "Theme",
-				Label:    "Switch Colorscheme",
-				Detail:   fmt.Sprintf("%d curated themes · live preview", len(BuiltinColorSchemes())),
-				Shortcut: secondary + "+t",
-			},
-		}, entries...)
 	}
 
 	if m.plugins != nil {
@@ -457,6 +442,26 @@ func (m Model) openCommandPalette() Model {
 				Shortcut: c.Key,
 			})
 		}
+	}
+
+	entries = append(entries,
+		PickerEntry{ID: "builtin.diagnostics_list", Category: "Diagnostics", Label: "Show File Diagnostics"},
+		PickerEntry{ID: "builtin.diagnostics_next", Category: "Diagnostics", Label: "Jump to Next Diagnostic"},
+		PickerEntry{ID: "builtin.plugins_list", Category: "Plugins", Label: "List Loaded Plugins"},
+		PickerEntry{ID: "builtin.plugins_reload", Category: "Plugins", Label: "Reload All Plugins"},
+		PickerEntry{ID: "builtin.plugins_logs", Category: "Plugins", Label: "Show Plugin Logs"},
+	)
+
+	if !m.Config.Plugins.IsDisabled("colorschemes") {
+		entries = append([]PickerEntry{
+			{
+				ID:       "builtin.colorschemes",
+				Category: "Theme",
+				Label:    "Switch Colorscheme",
+				Detail:   fmt.Sprintf("%d curated themes · live preview", len(BuiltinColorSchemes())),
+				Shortcut: secondary + "+t",
+			},
+		}, entries...)
 	}
 
 	m.picker = NewPickerModal("Command Palette", "Type a command...", entries, true, nil)
@@ -494,6 +499,23 @@ func (m Model) executePaletteEntry(chosen PickerEntry) (Model, tea.Cmd) {
 		m.xOffset = 0
 		m.invalidateVisualCache()
 		m = m.updateViewport()
+	case "builtin.toggle_auto_indent":
+		next := !m.Config.UseAutoIndent()
+		m.Config.AutoIndent = &next
+		if next {
+			m.statusMsg = "Auto-indent: ON"
+		} else {
+			m.statusMsg = "Auto-indent: OFF"
+		}
+	case "builtin.toggle_indent_guides":
+		next := !m.Config.ShowIndentGuides()
+		m.Config.IndentGuides = &next
+		if next {
+			m.statusMsg = "Indent guides: ON"
+		} else {
+			m.statusMsg = "Indent guides: OFF"
+		}
+		m.invalidateVisualCache()
 	case "builtin.toggle_tree":
 		m = m.toggleFileTree()
 	case "builtin.finder":

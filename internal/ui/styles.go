@@ -38,9 +38,10 @@ var (
 	styleSelected   lipgloss.Style
 	styleOccurrence lipgloss.Style
 	styleSearch     lipgloss.Style
-	styleFile     lipgloss.Style
-	styleDir      lipgloss.Style
-	lineNumStyle  lipgloss.Style
+	styleFile        lipgloss.Style
+	styleDir         lipgloss.Style
+	lineNumStyle     lipgloss.Style
+	indentGuideStyle lipgloss.Style
 
 	borderStyle    lipgloss.Style
 	statusBarStyle lipgloss.Style
@@ -182,6 +183,7 @@ func initStyles() {
 	styleFile = lipgloss.NewStyle().Foreground(p.Foreground).Background(p.Background)
 	styleDir = lipgloss.NewStyle().Foreground(p.Blue).Bold(true).Background(p.Background)
 	lineNumStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.MutedFg))
+	indentGuideStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Border).Faint(true))
 	borderStyle = withCanvasBg(lipgloss.NewStyle().Foreground(p.Border))
 	statusBarStyle = lipgloss.NewStyle().Foreground(p.Foreground).Background(p.Surface)
 
