@@ -32,6 +32,7 @@ Larry sits in the sweet spot between **Nano** and **Neovim**: familiar shortcuts
 - **Smart Toggle Comment (`Ctrl+/` / `Alt+/`)**: Comment or uncomment the current line, a multi-line selection (with aligned indentation and skipped blank lines), or multiple cursors at once with atomic undo/redo. Automatically detects the right comment syntax for each language (file extension, special filenames like `Dockerfile`/`Makefile`, Chroma lexer fallback, and `#!` shebangs), including block-only languages like HTML, XML, Markdown, and CSS.
 - **Word Wrap Toggle (`Leader+L`)**: No-wrap with smooth horizontal scrolling by default (clean consecutive line numbers with zero gaps), toggleable live to aligned word wrap anytime.
 - **Instant Markdown Preview (`Leader+U`)**: Side-by-side live rendered Markdown split view synchronized with your cursor position.
+- **Native Terminal Cursor & Shader Support**: Positions the terminal's real hardware cursor with Synchronized Output (`CSI ?2026h/l`), so terminal-native GPU cursor shaders/trails (Ghostty `custom-shader`, Kitty `cursor_trail`, WezTerm), cursor shape, blink, and IME popups work out of the box (set `"native_cursor": false` in `config.json` to use Larry's software block cursor instead).
 - **Omarchy Native Theming**: Set `"theme": "omarchy"` (automatic default on Omarchy systems) to adopt your desktop color scheme across the entire UI and syntax highlighting — with **live reload** when you switch Omarchy themes.
 
 ## Installation
@@ -200,6 +201,7 @@ Larry loads its configuration automatically from:
 | `line_numbers` | Show or hide absolute line numbers (and Git gutter signs) | `true` |
 | `word_wrap` | Wrap long lines instead of scrolling horizontally (toggle live with `Leader+L`) | `false` |
 | `leader_key` | Base modifier key for shortcuts (`ctrl` or `alt`) | `ctrl` |
+| `native_cursor` | Use the terminal's real cursor so terminal cursor shaders/trails (Ghostty, Kitty, WezTerm), shape, and blink work natively | `true` |
 
 ### Platform & Terminal Notes
 

@@ -27,14 +27,25 @@ type highlightStyleKey struct {
 }
 
 type editorRenderState struct {
-	cursors         []CursorSelection
-	cursorsByRow    map[int][]CursorSelection
-	occByRow        map[int][]colSpan
-	gitChanges      map[int]git.LineChange
-	gutterSigns     map[int]plugin.GutterSign
-	diagsByRow      map[int][]plugin.Diagnostic
-	highlightsByRow map[int][]plugin.TextHighlight
-	uiANSI          compiledUIANSI
+	cursors           []CursorSelection
+	cursorsByRow      map[int][]CursorSelection
+	hidePrimaryCursor bool
+	primaryRow        int
+	primaryCol        int
+	occByRow          map[int][]colSpan
+	gitChanges        map[int]git.LineChange
+	gutterSigns       map[int]plugin.GutterSign
+	diagsByRow        map[int][]plugin.Diagnostic
+	highlightsByRow   map[int][]plugin.TextHighlight
+	uiANSI            compiledUIANSI
+}
+
+func (m *Model) useNativePrimaryCursor() bool {
+	return m.Config.UseNativeCursor() &&
+		nativeCursorActive() &&
+		!m.showWelcome &&
+		!m.fileTree.Focused &&
+		!m.saving && !m.goToLine && !m.searching && !m.replacing
 }
 
 func newEditorRenderState(m *Model, viewStartRow, viewEndRow int) editorRenderState {
@@ -55,14 +66,17 @@ func newEditorRenderState(m *Model, viewStartRow, viewEndRow int) editorRenderSt
 		highlightsByRow = m.plugins.HighlightsByLine(absPath)
 	}
 	return editorRenderState{
-		cursors:         cursors,
-		cursorsByRow:    byRow,
-		occByRow:        m.getVisibleOccurrences(viewStartRow, viewEndRow),
-		gitChanges:      m.gitLineChanges(),
-		gutterSigns:     gutterSigns,
-		diagsByRow:      diagsByRow,
-		highlightsByRow: highlightsByRow,
-		uiANSI:          getCompiledUIANSI(),
+		cursors:           cursors,
+		cursorsByRow:      byRow,
+		hidePrimaryCursor: m.useNativePrimaryCursor(),
+		primaryRow:        m.CursorRow,
+		primaryCol:        m.CursorCol,
+		occByRow:          m.getVisibleOccurrences(viewStartRow, viewEndRow),
+		gitChanges:        m.gitLineChanges(),
+		gutterSigns:       gutterSigns,
+		diagsByRow:        diagsByRow,
+		highlightsByRow:   highlightsByRow,
+		uiANSI:            getCompiledUIANSI(),
 	}
 }
 
@@ -129,6 +143,9 @@ func (rs editorRenderState) hasCursorAt(row, col int) (isCursor bool, isSelectin
 
 func (rs *editorRenderState) hasNonSelectingCursorAtEOL(row, lineLen int) bool {
 	for _, c := range rs.cursorsByRow[row] {
+		if rs.hidePrimaryCursor && c.Row == rs.primaryRow && c.Col == rs.primaryCol {
+			continue
+		}
 		if !c.Selecting && c.Col == lineLen {
 			return true
 		}
@@ -146,7 +163,9 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 		if m.Config.LineNumbers {
 			s.WriteString(uiANSI.lineNum.wrap("   1 "))
 		}
-		s.WriteString(uiANSI.cursorSpace)
+		if !m.useNativePrimaryCursor() {
+			s.WriteString(uiANSI.cursorSpace)
+		}
 		s.WriteString("\n")
 		return s.String()
 	}
@@ -679,6 +698,9 @@ func (m *Model) resolveCharANSI(
 
 	if len(lineCursors) > 0 {
 		for _, c := range lineCursors {
+			if rs.hidePrimaryCursor && c.Row == rs.primaryRow && c.Col == rs.primaryCol {
+				continue
+			}
 			if c.Col == i {
 				return rs.uiANSI.cursor, !c.Selecting
 			}
