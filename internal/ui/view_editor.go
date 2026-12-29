@@ -16,6 +16,8 @@ type editorViewConfig struct {
 	height         int
 	showSearchUI   bool
 	hideLeftBorder bool
+	hideAllCursors bool
+	padToWidth     bool
 }
 
 type highlightStyleKey struct {
@@ -45,15 +47,23 @@ func (m *Model) useNativePrimaryCursor() bool {
 		nativeCursorActive() &&
 		!m.showWelcome &&
 		!m.fileTree.Focused &&
-		!m.saving && !m.goToLine && !m.searching && !m.replacing
+		!m.hasPromptBar()
 }
 
 func newEditorRenderState(m *Model, viewStartRow, viewEndRow int) editorRenderState {
-	cursors := m.allCursors()
-	byRow := make(map[int][]CursorSelection, len(cursors))
-	for _, c := range cursors {
-		if c.Row >= viewStartRow && c.Row < viewEndRow {
-			byRow[c.Row] = append(byRow[c.Row], c)
+	return newEditorRenderStateWithOptions(m, viewStartRow, viewEndRow, false)
+}
+
+func newEditorRenderStateWithOptions(m *Model, viewStartRow, viewEndRow int, hideAllCursors bool) editorRenderState {
+	var cursors []CursorSelection
+	var byRow map[int][]CursorSelection
+	if !hideAllCursors {
+		cursors = m.allCursors()
+		byRow = make(map[int][]CursorSelection, len(cursors))
+		for _, c := range cursors {
+			if c.Row >= viewStartRow && c.Row < viewEndRow {
+				byRow[c.Row] = append(byRow[c.Row], c)
+			}
 		}
 	}
 	var gutterSigns map[int]plugin.GutterSign
@@ -163,8 +173,28 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 		if m.Config.LineNumbers {
 			s.WriteString(uiANSI.lineNum.wrap("   1 "))
 		}
-		if !m.useNativePrimaryCursor() {
+		if !m.useNativePrimaryCursor() && !cfg.hideAllCursors {
 			s.WriteString(uiANSI.cursorSpace)
+		}
+		if cfg.padToWidth {
+			drawn := 0
+			if !cfg.hideLeftBorder {
+				drawn++
+			}
+			if m.Config.LineNumbers {
+				drawn += 5
+			}
+			if !m.useNativePrimaryCursor() && !cfg.hideAllCursors {
+				drawn++
+			}
+			if drawn < cfg.width {
+				pad := strings.Repeat(" ", cfg.width-drawn)
+				if uiANSI.paintBg {
+					s.WriteString(uiANSI.canvasBg.wrap(pad))
+				} else {
+					s.WriteString(pad)
+				}
+			}
 		}
 		s.WriteString("\n")
 		return s.String()
@@ -195,7 +225,7 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 		if endLine > len(m.Lines) {
 			endLine = len(m.Lines)
 		}
-		rs := newEditorRenderState(m, startLine, endLine)
+		rs := newEditorRenderStateWithOptions(m, startLine, endLine, cfg.hideAllCursors)
 		return m.viewEditorNoWrap(cfg, textWidth, maxVisualLines, &rs)
 	}
 
@@ -224,7 +254,7 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 	if endLine > len(lines) {
 		endLine = len(lines)
 	}
-	rs := newEditorRenderState(m, startLine, endLine)
+	rs := newEditorRenderStateWithOptions(m, startLine, endLine, cfg.hideAllCursors)
 	uiANSI := rs.uiANSI
 	blankNumSpaces := strings.Repeat(" ", numDigits+1)
 	showIndentGuides := m.Config.ShowIndentGuides()
@@ -339,15 +369,21 @@ func (m *Model) viewEditor(cfg editorViewConfig) string {
 				drawn++
 			}
 
-			if uiANSI.paintBg && drawn < padTargetWidth {
-				s.WriteString(uiANSI.canvasBg.prefix)
+			if (uiANSI.paintBg || cfg.padToWidth) && drawn < padTargetWidth {
+				if uiANSI.paintBg {
+					s.WriteString(uiANSI.canvasBg.prefix)
+				}
 				for pad := padTargetWidth - drawn; pad > 0; pad-- {
 					s.WriteByte(' ')
 				}
-				s.WriteString(uiANSI.canvasBg.suffix)
+				if uiANSI.paintBg {
+					s.WriteString(uiANSI.canvasBg.suffix)
+				}
 			}
 
-			s.WriteString(uiANSI.eolClear)
+			if !cfg.padToWidth {
+				s.WriteString(uiANSI.eolClear)
+			}
 			visualLinesRendered++
 			if visualLinesRendered < maxVisualLines {
 				s.WriteByte('\n')
@@ -560,15 +596,21 @@ func (m *Model) viewEditorNoWrap(
 			}
 		}
 
-		if uiANSI.paintBg && drawn < padTargetWidth {
-			s.WriteString(uiANSI.canvasBg.prefix)
+		if (uiANSI.paintBg || cfg.padToWidth) && drawn < padTargetWidth {
+			if uiANSI.paintBg {
+				s.WriteString(uiANSI.canvasBg.prefix)
+			}
 			for pad := padTargetWidth - drawn; pad > 0; pad-- {
 				s.WriteByte(' ')
 			}
-			s.WriteString(uiANSI.canvasBg.suffix)
+			if uiANSI.paintBg {
+				s.WriteString(uiANSI.canvasBg.suffix)
+			}
 		}
 
-		s.WriteString(uiANSI.eolClear)
+		if !cfg.padToWidth {
+			s.WriteString(uiANSI.eolClear)
+		}
 		rendered++
 		if lineNum+1 < len(lines) && rendered < maxVisualLines {
 			s.WriteByte('\n')

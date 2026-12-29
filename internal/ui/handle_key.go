@@ -47,6 +47,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 					m.statusMsg = "Preview error: " + err.Error()
 					return m, nil
 				}
+				m.resetSplits()
 				m.viewMode = ViewModeSplit
 			}
 			m.invalidateVisualCache()
@@ -67,6 +68,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 
 	case key.Matches(msg, m.KeyMap.PrevTab):
 		m = m.prevTab()
+		return m, nil
+
+	case key.Matches(msg, m.KeyMap.SplitVertical):
+		m = m.splitEditor(SplitVertical)
+		return m, nil
+
+	case key.Matches(msg, m.KeyMap.SplitHorizontal):
+		m = m.splitEditor(SplitHorizontal)
+		return m, nil
+
+	case key.Matches(msg, m.KeyMap.SwitchSplit):
+		m = m.switchSplitPane()
+		return m, nil
+
+	case key.Matches(msg, m.KeyMap.CloseSplit):
+		m = m.closeSplit()
 		return m, nil
 
 	case msg.Type == tea.KeyEsc:
