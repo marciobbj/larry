@@ -28,6 +28,8 @@ type statusBarCacheKey struct {
 	treeVisible   bool
 	treeFocused   bool
 	viewMode      ViewMode
+	splitActive   int
+	splitTotal    int
 	leaderKey     string
 	searchQuery   string
 	searchCount   int
@@ -82,6 +84,7 @@ func (m *Model) renderStatusBar() string {
 	}
 
 	occSelected, occTotal, occCapped := m.selectionOccurrenceStatus()
+	splitActive, splitTotal := m.splitPaneStatus()
 
 	key := statusBarCacheKey{
 		width:         width,
@@ -98,6 +101,8 @@ func (m *Model) renderStatusBar() string {
 		treeVisible:   m.fileTree.Visible,
 		treeFocused:   m.fileTree.Focused,
 		viewMode:      m.viewMode,
+		splitActive:   splitActive,
+		splitTotal:    splitTotal,
 		leaderKey:     m.Config.LeaderKey,
 		searchQuery:   m.searchQuery,
 		searchCount:   len(m.searchResults),
@@ -187,6 +192,15 @@ func (m *Model) renderStatusBarUncached(width, occSelected, occTotal int, occCap
 				Foreground(p.AccentAlt).
 				Bold(true).
 				Render(" WRAP"),
+		))
+	}
+	if activeNum, total := m.splitPaneStatus(); total > 1 {
+		badges = append(badges, makeStatusSegment(
+			lipgloss.NewStyle().
+				Background(barBg).
+				Foreground(p.Cyan).
+				Bold(true).
+				Render(fmt.Sprintf(" SPLIT %d/%d", activeNum, total)),
 		))
 	}
 	if m.plugins != nil {
@@ -751,7 +765,7 @@ func (m Model) statusBarHeight() int {
 }
 
 func (m Model) editorViewportHeight() int {
-	viewportHeight := m.workspaceHeight() - m.tabBarHeight()
+	viewportHeight := m.activePaneRect(m.workspaceHeight()).height
 	if viewportHeight < 1 {
 		viewportHeight = 1
 	}

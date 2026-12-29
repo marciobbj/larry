@@ -19,9 +19,13 @@ func (m Model) tabBarHeight() int {
 	return 0
 }
 
+func (m Model) hasPromptBar() bool {
+	return m.saving || m.goToLine || m.searching || m.replacing || m.treeRenaming || m.treeDeleting
+}
+
 func (m Model) workspaceHeight() int {
 	h := m.Height - m.statusBarHeight()
-	if m.saving || m.goToLine || m.searching || m.replacing {
+	if m.hasPromptBar() {
 		h -= 2
 	}
 	if h < 1 {

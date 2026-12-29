@@ -124,6 +124,11 @@ func (m Model) loadTabState(idx int) Model {
 		idx = len(m.tabs) - 1
 	}
 	m.activeTab = idx
+	if m.hasSplits() {
+		if leaf := m.splitRoot.findLeaf(m.activePaneID); leaf != nil {
+			leaf.tabIdx = idx
+		}
+	}
 	tab := m.tabs[idx]
 
 	m.FileName = tab.FileName
@@ -241,6 +246,7 @@ func (m Model) closeActiveTab() Model {
 			Lines:    []string{""},
 			ViewMode: ViewModeEditor,
 		}}
+		m.resetSplits()
 		m = m.loadTabState(0)
 		m.showWelcome = true
 		m.statusMsg = "Closed tab"
@@ -249,6 +255,20 @@ func (m Model) closeActiveTab() Model {
 
 	idx := m.activeTab
 	m.tabs = append(m.tabs[:idx], m.tabs[idx+1:]...)
+	if m.hasSplits() {
+		m.remapSplitTabs(func(tabIdx int) int {
+			if tabIdx > idx {
+				tabIdx--
+			}
+			if tabIdx >= len(m.tabs) {
+				tabIdx = len(m.tabs) - 1
+			}
+			if tabIdx < 0 {
+				tabIdx = 0
+			}
+			return tabIdx
+		})
+	}
 	if idx >= len(m.tabs) {
 		idx = len(m.tabs) - 1
 	}

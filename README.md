@@ -9,7 +9,7 @@
 
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-a6e3a1?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v1.6.0-c6a0f6?style=flat-square)](https://github.com/marciobbj/larry/releases)
+[![Version](https://img.shields.io/badge/Version-v1.7.0-c6a0f6?style=flat-square)](https://github.com/marciobbj/larry/releases)
 
 </div>
 
@@ -19,7 +19,8 @@ Larry sits in the sweet spot between **Nano** and **Neovim**: familiar shortcuts
 
 ## Features
 
-- **Collapsible Lateral File Tree (`Leader+O`)**: Neovim-style sidebar with expandable/collapsible directories, indent guides, hidden file toggle (`.`), resizing (`[` / `]`), and persistent state across collapses.
+- **Collapsible Lateral File Tree (`Leader+O`)**: Neovim-style sidebar with expandable/collapsible directories, indent guides, hidden file toggle (`.`), resizing (`[` / `]`), direct split opening (`v` vertical / `s` horizontal), and in-place file/folder rename (`R` / `F2`) and delete (`d` / `Delete` with confirmation) with automatic open-tab synchronization.
+- **Editor Split Views (`Alt+\` / `Alt+-`)**: Open files side-by-side (vertical split) or stacked (horizontal split), switch focus between panes (`Alt+w` / `F6`), close splits (`Alt+q`), and view two different files — or the same file with independent scroll and cursor positions — with live synchronization.
 - **Multi-File Tabs (`Leader+N` / `Leader+D`)**: Work across multiple files simultaneously with independent cursors, scroll positions, undo/redo stacks, modified indicators (`●`), duplicate filename disambiguation (`dir/file`), and horizontal tab overflow scrolling.
 - **Live Git Integration**:
   - Real-time line diff markers right in the line-number gutter (`▎` added in green, `▎` modified in yellow, `▁` deleted in red) computed live against `HEAD` as you type.
