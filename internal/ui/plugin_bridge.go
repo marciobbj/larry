@@ -445,6 +445,10 @@ func (m Model) openCommandPalette() Model {
 	}
 
 	entries = append(entries,
+		PickerEntry{ID: "builtin.split_vertical", Category: "Splits", Label: "Split Editor Vertical", Shortcut: "Alt+\\"},
+		PickerEntry{ID: "builtin.split_horizontal", Category: "Splits", Label: "Split Editor Horizontal", Shortcut: "Alt+-"},
+		PickerEntry{ID: "builtin.split_switch", Category: "Splits", Label: "Switch Split Pane", Shortcut: secondary + "+w / F6"},
+		PickerEntry{ID: "builtin.split_close", Category: "Splits", Label: "Close Split Pane", Shortcut: secondary + "+q"},
 		PickerEntry{ID: "builtin.diagnostics_list", Category: "Diagnostics", Label: "Show File Diagnostics"},
 		PickerEntry{ID: "builtin.diagnostics_next", Category: "Diagnostics", Label: "Jump to Next Diagnostic"},
 		PickerEntry{ID: "builtin.plugins_list", Category: "Plugins", Label: "List Loaded Plugins"},
@@ -518,6 +522,17 @@ func (m Model) executePaletteEntry(chosen PickerEntry) (Model, tea.Cmd) {
 		m.invalidateVisualCache()
 	case "builtin.toggle_tree":
 		m = m.toggleFileTree()
+	case "builtin.split_vertical":
+		m = m.splitEditor(SplitVertical)
+		m.fileTree.Focused = false
+	case "builtin.split_horizontal":
+		m = m.splitEditor(SplitHorizontal)
+		m.fileTree.Focused = false
+	case "builtin.split_switch":
+		m = m.switchSplitPane()
+		m.fileTree.Focused = false
+	case "builtin.split_close":
+		m = m.closeSplit()
 	case "builtin.finder":
 		return m.openGlobalFinder()
 	case "builtin.global_replace":

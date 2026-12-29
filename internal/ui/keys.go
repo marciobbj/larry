@@ -61,6 +61,10 @@ type KeyMap struct {
 	CommandPalette        key.Binding
 	ThemePicker           key.Binding
 	ToggleComment         key.Binding
+	SplitVertical         key.Binding
+	SplitHorizontal       key.Binding
+	SwitchSplit           key.Binding
+	CloseSplit            key.Binding
 }
 
 func normalizeLeaderKey(leader string) string {
@@ -87,6 +91,10 @@ func NewKeyMap(leader string) KeyMap {
 	// Terminals send ASCII 0x1F ("ctrl+_") for Ctrl+/; include "ctrl+/" for
 	// enhanced keyboard protocols and "alt+/" as a universal fallback.
 	toggleCommentKeys := []string{"ctrl+_", "ctrl+/", "alt+/"}
+	splitVertKeys := []string{"alt+\\", "alt+v"}
+	splitHorizKeys := []string{"alt+-", "alt+s"}
+	switchSplitKeys := []string{"alt+w", "f6"}
+	closeSplitKeys := []string{"alt+q"}
 	if leader == "alt" {
 		prevTabKeys = append(prevTabKeys, "ctrl+left")
 		nextTabKeys = append(nextTabKeys, "ctrl+right")
@@ -95,6 +103,10 @@ func NewKeyMap(leader string) KeyMap {
 		paletteKeys = []string{"ctrl+p", "f1"}
 		themePickerKeys = []string{"ctrl+t"}
 		toggleCommentKeys = []string{"alt+/", "ctrl+_", "ctrl+/"}
+		splitVertKeys = []string{"ctrl+\\", "alt+\\"}
+		splitHorizKeys = []string{"alt+-"}
+		switchSplitKeys = []string{"ctrl+w", "f6"}
+		closeSplitKeys = []string{"ctrl+q"}
 	} else {
 		prevTabKeys = append(prevTabKeys, "alt+left")
 		nextTabKeys = append(nextTabKeys, "alt+right")
@@ -155,6 +167,10 @@ func NewKeyMap(leader string) KeyMap {
 		CommandPalette:        key.NewBinding(key.WithKeys(paletteKeys...)),
 		ThemePicker:           key.NewBinding(key.WithKeys(themePickerKeys...)),
 		ToggleComment:         key.NewBinding(key.WithKeys(toggleCommentKeys...)),
+		SplitVertical:         key.NewBinding(key.WithKeys(splitVertKeys...)),
+		SplitHorizontal:       key.NewBinding(key.WithKeys(splitHorizKeys...)),
+		SwitchSplit:           key.NewBinding(key.WithKeys(switchSplitKeys...)),
+		CloseSplit:            key.NewBinding(key.WithKeys(closeSplitKeys...)),
 	}
 }
 

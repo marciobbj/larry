@@ -50,6 +50,13 @@ type Model struct {
 	replacing          bool
 	globalReplacing    bool
 	finding            bool
+	treeRenaming       bool
+	treeDeleting       bool
+	treeActionPath     string
+	treeActionIsDir    bool
+	splitRoot          *splitNode
+	activePaneID       int
+	nextPaneSeq        int
 	finder             FinderModel
 	globalReplace      GlobalReplaceModel
 	fileTree           FileTreeModel
@@ -408,6 +415,25 @@ func (m Model) handleFileTreeKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m = m.prevTab()
 		return m, nil
 
+	case key.Matches(msg, m.KeyMap.SplitVertical):
+		m = m.splitEditor(SplitVertical)
+		m.fileTree.Focused = false
+		return m, nil
+
+	case key.Matches(msg, m.KeyMap.SplitHorizontal):
+		m = m.splitEditor(SplitHorizontal)
+		m.fileTree.Focused = false
+		return m, nil
+
+	case key.Matches(msg, m.KeyMap.SwitchSplit):
+		m = m.switchSplitPane()
+		m.fileTree.Focused = false
+		return m, nil
+
+	case key.Matches(msg, m.KeyMap.CloseSplit):
+		m = m.closeSplit()
+		return m, nil
+
 	case key.Matches(msg, m.KeyMap.JumpLinesUp) || msg.Type == tea.KeyPgUp:
 		m.fileTree.MoveUp(5)
 		return m, nil
@@ -495,6 +521,14 @@ func (m Model) handleFileTreeKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	case tea.KeyBackspace:
 		m.fileTree.GoUpDirectory()
 		return m, nil
+
+	case tea.KeyF2:
+		m = m.startTreeRename()
+		return m, nil
+
+	case tea.KeyDelete:
+		m = m.startTreeDelete()
+		return m, nil
 	}
 
 	switch msg.String() {
@@ -545,6 +579,20 @@ func (m Model) handleFileTreeKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	case "r":
 		m.fileTree.Rebuild()
 		m.statusMsg = "Tree refreshed"
+	case "R":
+		m = m.startTreeRename()
+	case "d", "D":
+		m = m.startTreeDelete()
+	case "v":
+		node, ok := m.fileTree.SelectedNode()
+		if ok && !node.IsDir {
+			m, _ = m.openFileInSplit(node.Path, SplitVertical)
+		}
+	case "s":
+		node, ok := m.fileTree.SelectedNode()
+		if ok && !node.IsDir {
+			m, _ = m.openFileInSplit(node.Path, SplitHorizontal)
+		}
 	case "-":
 		m.fileTree.GoUpDirectory()
 	case "]", ">":
@@ -903,6 +951,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.finder, cmd = m.finder.Update(msg)
 		return m, cmd
+	}
+
+	if m.treeRenaming {
+		switch msg := msg.(type) {
+		case tea.KeyMsg:
+			switch msg.Type {
+			case tea.KeyEsc:
+				m.treeRenaming = false
+				m.treeActionPath = ""
+				m.treeActionIsDir = false
+				m.statusMsg = "Rename cancelled"
+				return m, nil
+			case tea.KeyEnter:
+				m = m.commitTreeRename(m.textInput.Value())
+				return m, nil
+			}
+		}
+		var cmd tea.Cmd
+		m.textInput, cmd = m.textInput.Update(msg)
+		return m, cmd
+	}
+
+	if m.treeDeleting {
+		if keyMsg, ok := msg.(tea.KeyMsg); ok {
+			switch keyMsg.String() {
+			case "y", "Y":
+				m = m.confirmTreeDelete()
+				return m, nil
+			case "n", "N", "esc", "enter":
+				m.treeDeleting = false
+				m.treeActionPath = ""
+				m.treeActionIsDir = false
+				m.statusMsg = "Delete cancelled"
+				return m, nil
+			}
+		}
+		return m, nil
 	}
 
 	if m.saving {
@@ -1384,7 +1469,7 @@ func (m Model) View() string {
 		statusHeight = 1
 	}
 
-	hasPrompt := m.saving || m.goToLine || m.searching || m.replacing
+	hasPrompt := m.hasPromptBar()
 	promptHeight := 0
 	if hasPrompt {
 		promptHeight = 2 // 1 divider rule + 1 full-width styled prompt bar
@@ -1411,6 +1496,8 @@ func (m Model) View() string {
 			editorArea = m.viewWithPluginPanel()
 		} else if m.viewMode == ViewModeSplit && isMarkdownFile(m.FileName) {
 			editorArea = m.viewSplit()
+		} else if m.hasSplits() {
+			editorArea = m.viewEditorSplit(wsHeight)
 		} else if len(m.Lines) == 0 {
 			uiANSI := getCompiledUIANSI()
 			s := strings.Builder{}
@@ -1533,6 +1620,10 @@ func (m *Model) renderPromptBar() string {
 		hint = "Enter Jump · Esc Cancel"
 	case m.saving:
 		hint = "Enter Save · Esc Cancel"
+	case m.treeRenaming:
+		hint = "Enter Rename · Esc Cancel"
+	case m.treeDeleting:
+		hint = "y Confirm · n/Esc Cancel"
 	}
 
 	counterStyle := lipgloss.NewStyle().Foreground(p.AccentAlt).Background(barBg).Bold(true)
@@ -1561,7 +1652,21 @@ func (m *Model) renderPromptBar() string {
 	}
 	ti.Width = maxInputW
 
-	left := spacerStyle.Render(" ") + ti.View() + counterRendered
+	var left string
+	if m.treeDeleting {
+		name := filepath.Base(m.treeActionPath)
+		kind := "file"
+		if m.treeActionIsDir {
+			kind = "folder"
+			name += "/"
+		}
+		warnPrompt := lipgloss.NewStyle().Foreground(p.Red).Background(barBg).Bold(true).Render(
+			fmt.Sprintf(" Delete %s %q? [y/N]", kind, name),
+		)
+		left = warnPrompt
+	} else {
+		left = spacerStyle.Render(" ") + ti.View() + counterRendered
+	}
 	leftW := lipgloss.Width(left)
 	gap := width - leftW - hintW
 	if gap < 0 {

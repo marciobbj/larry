@@ -234,16 +234,14 @@ func (m *Model) primaryCursorTerminalPos(wsHeight int, hasPrompt bool) (row, col
 		return 0, 0, false
 	}
 
-	tabH := m.tabBarHeight()
-	editorH := wsHeight - tabH
+	rect := m.activePaneRect(wsHeight)
+	editorH := rect.height
 	if editorH < 1 {
 		return 0, 0, false
 	}
 
-	leftChrome := 0
-	if sw := m.sidebarWidth(); sw > 0 {
-		leftChrome += sw + 1 // sidebar + divider
-	} else {
+	leftChrome := rect.colOffset
+	if !rect.hideLeftBorder {
 		leftChrome += 1 // left border │
 	}
 	if m.Config.LineNumbers {
@@ -256,10 +254,10 @@ func (m *Model) primaryCursorTerminalPos(wsHeight int, hasPrompt bool) (row, col
 	}
 
 	if len(m.Lines) == 0 {
-		if leftChrome >= m.Width {
+		if leftChrome >= rect.colOffset+rect.width || leftChrome >= m.Width {
 			return 0, 0, false
 		}
-		return tabH + 1, leftChrome + 1, true
+		return rect.rowOffset + 1, leftChrome + 1, true
 	}
 
 	if m.CursorRow < 0 || m.CursorRow >= len(m.Lines) {
@@ -289,7 +287,7 @@ func (m *Model) primaryCursorTerminalPos(wsHeight int, hasPrompt bool) (row, col
 		return 0, 0, false
 	}
 
-	screenRow := tabH + relRow
+	screenRow := rect.rowOffset + relRow
 	screenCol := leftChrome + visCol
 	if screenRow < 0 || screenRow >= wsHeight || screenCol < 0 || screenCol >= m.Width {
 		return 0, 0, false

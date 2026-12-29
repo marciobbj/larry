@@ -277,20 +277,26 @@ func (m Model) mainContentWidth() int {
 
 func (m Model) editorTextWidth() int {
 	textWidth := m.mainContentWidth()
+	hideLeftBorder := m.sidebarWidth() > 0
+
 	if m.pluginPanel.Visible {
 		ew := textWidth * 60 / 100
 		if ew < 20 {
 			ew = textWidth / 2
 		}
 		textWidth = ew
-	} else if m.viewMode == ViewModeSplit {
+	} else if m.viewMode == ViewModeSplit && isMarkdownFile(m.FileName) {
 		textWidth = textWidth / 2
+	} else if m.isEditorSplitActive() {
+		rect := m.activePaneRect(m.workspaceHeight())
+		textWidth = rect.width
+		hideLeftBorder = rect.hideLeftBorder
 	}
 
 	if m.Config.LineNumbers {
 		textWidth -= lineNumberGutterWidth(len(m.Lines))
 	}
-	if m.sidebarWidth() == 0 {
+	if !hideLeftBorder {
 		textWidth -= 1
 	}
 	if textWidth < 1 {
